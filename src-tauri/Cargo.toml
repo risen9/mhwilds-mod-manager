@@ -1,0 +1,46 @@
+[package]
+name = "wilds-mod-manager"
+version = "0.1.0"
+description = "Mod manager for Monster Hunter Wilds"
+authors = ["Wilds Mod Manager contributors"]
+license = ""
+repository = ""
+edition = "2024"
+rust-version = "1.92"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "wilds_mod_manager_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0" }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.13.0", features = ["protocol-asset"] }
+tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "macros"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "deflate64"] }
+sevenz-rust2 = "0.20.2"
+unrar = "0.5.8"
+walkdir = "2.5.1"
+uuid = { version = "1.29.3", features = ["v4"] }
+anyhow = "1.0.105"
+futures-util = "0.3.34"
+url = "2.5.9"
+chrono = { version = "0.4.45", features = ["serde"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "stream", "query", "http2", "charset"] }
+tauri-plugin-process = "2"
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56.0"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
