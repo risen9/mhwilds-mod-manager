@@ -175,6 +175,9 @@ pub struct ImportReport {
     /// Archives that couldn't be read.
     pub failed: Vec<String>,
     pub removed_files: usize,
+    /// Fluffy deployed into a different game folder (the game moved). Its
+    /// files there were left alone.
+    pub other_game_path: Option<String>,
 }
 
 struct Candidate {
@@ -191,14 +194,15 @@ pub fn import(store: &mut Store, g: &GamePaths, picked: &Path, progress: &dyn Fn
     let Some(root) = find_root(picked) else { bail!("Fluffy's Mods folder wasn't found there.") };
     let dir = mods_dir(&root);
     let installed = fs::read_to_string(installed_ini(&root)).map(|t| parse_installed(&t)).unwrap_or(Installed { game_path: None, sections: vec![] });
-    if let Some(p) = &installed.game_path
-        && !Path::new(p).eq(&g.root)
-        && !p.eq_ignore_ascii_case(&g.root.to_string_lossy())
-    {
-        bail!("Fluffy is set up for a different game folder ({p}). Point this app at the same folder first, in Settings.");
-    }
+    // Fluffy may point at an old copy of the game (moved to another drive or
+    // reinstalled). The mods still import; its files over there stay put.
+    let same_game = |p: &str| {
+        let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+        norm(p) == norm(&g.root.to_string_lossy())
+    };
+    let other_game_path = installed.game_path.clone().filter(|p| !p.trim().is_empty() && !same_game(p));
 
-    let mut report = ImportReport::default();
+    let mut report = ImportReport { other_game_path: other_game_path.clone(), ..Default::default() };
     let mut candidates: Vec<Candidate> = vec![];
     let staging = g.staging().join(format!("fluffy-{}", uuid::Uuid::new_v4()));
 
@@ -281,7 +285,7 @@ pub fn import(store: &mut Store, g: &GamePaths, picked: &Path, progress: &dyn Fn
     // Take over from Fluffy: remove the files it deployed for the entries we
     // now manage, so ours replace them cleanly.
     for (si, s) in installed.sections.iter().enumerate() {
-        if !used_s.contains(&si) {
+        if !used_s.contains(&si) || other_game_path.is_some() {
             continue;
         }
         for f in &s.raw_files {
@@ -292,13 +296,15 @@ pub fn import(store: &mut Store, g: &GamePaths, picked: &Path, progress: &dyn Fn
             }
         }
     }
-    if report.unmatched.is_empty() {
-        fs::remove_file(g.root.join("ModdedByFluffyModManager.txt")).ok();
-    }
-    // Fluffy would otherwise think its mods are still installed.
-    let ini = installed_ini(&root);
-    if ini.exists() {
-        fs::rename(&ini, ini.with_extension("ini.imported-by-wilds-mod-manager")).ok();
+    if other_game_path.is_none() {
+        if report.unmatched.is_empty() {
+            fs::remove_file(g.root.join("ModdedByFluffyModManager.txt")).ok();
+        }
+        // Fluffy would otherwise think its mods are still installed.
+        let ini = installed_ini(&root);
+        if ini.exists() {
+            fs::rename(&ini, ini.with_extension("ini.imported-by-wilds-mod-manager")).ok();
+        }
     }
 
     report.imported = new_mods.len();
@@ -385,6 +391,27 @@ mod tests {
         assert!(g.reframework().join("data/EMV_Engine/Poses/p.json").exists());
         assert!(!g.natives().join("STM/a.mesh.bak").exists());
         assert!(s.unmanaged(&g).is_empty());
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn imports_when_the_game_moved() {
+        let (root, g) = fake_game();
+        let fluffy = root.parent().unwrap().join("Fluffy Mod Manager");
+        let mods = mods_dir(&fluffy);
+        fs::create_dir_all(mods.join("[MM] Akuma/natives/STM")).unwrap();
+        fs::write(mods.join("[MM] Akuma/natives/STM/a.mesh"), "mesh").unwrap();
+        fs::write(mods.join("Unused.pak"), "pak").unwrap();
+        let ini = "GameInstallPath=E:\\SteamLibrary\\steamapps\\common\\MonsterHunterWilds\n[[MM] Akuma]\nfile=natives\\STM\\a.mesh\n";
+        fs::write(installed_ini(&fluffy), ini).unwrap();
+
+        let mut s = Store::load(root.join("library.json"));
+        let r = import(&mut s, &g, &fluffy, &|_, _, _| {}).unwrap();
+        assert_eq!((r.imported, r.enabled, r.removed_files), (2, 1, 0));
+        assert_eq!(r.other_game_path.as_deref(), Some("E:\\SteamLibrary\\steamapps\\common\\MonsterHunterWilds"));
+        assert!(installed_ini(&fluffy).exists(), "Fluffy still manages the old folder");
+        s.apply(&g).unwrap();
+        assert_eq!(fs::read_to_string(g.natives().join("STM/a.mesh")).unwrap(), "mesh");
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
 }

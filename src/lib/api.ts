@@ -28,6 +28,9 @@ export interface RefStatus {
   scripts: number;
   plugins: number;
   faultyFiles: string[];
+  faultyAt?: number | null;
+  /** The list is from before the current REFramework was installed. */
+  faultyStale: boolean;
 }
 
 export interface GameStatus {
@@ -191,6 +194,8 @@ export interface FluffyReport {
   unmatched: string[];
   failed: string[];
   removedFiles: number;
+  /** Fluffy was set up for another copy of the game; its files there were left alone. */
+  otherGamePath?: string | null;
 }
 
 export interface RefRelease {
@@ -273,6 +278,33 @@ export function applySummary(r: ApplyReport | null | undefined) {
   const parts = [r.added && `${r.added} file${r.added === 1 ? "" : "s"} deployed`, r.removed && `${r.removed} removed`, r.backedUp && `${r.backedUp} game files backed up`].filter(Boolean);
   if (r.refSettings.length) parts.push(`turned on ${r.refSettings.join(", ")} in REFramework`);
   return parts.length ? `Applied: ${parts.join(", ")}` : "Game folder already up to date";
+}
+
+/** Mods in the library that probably reference a file REFramework reported
+ * missing: the ones that ship files in the same folder (loose files only;
+ * paks are opaque). */
+export function missingFileOwners(missing: string, mods: InstalledMod[]): InstalledMod[] {
+  const segs = (p: string) => p.toLowerCase().replace(/\\/g, "/").split("/").filter(Boolean);
+  const dir = segs(missing).slice(0, -1);
+  if (!dir.length) return [];
+  const need = Math.max(1, dir.length - 2);
+  let best = 0;
+  const hits: [number, InstalledMod][] = [];
+  for (const m of mods) {
+    let score = 0;
+    for (const f of m.files) {
+      const fs = segs(f.path);
+      const rel = fs[0] === "natives" ? fs.slice(2) : fs;
+      let n = 0;
+      while (n < dir.length && n < rel.length - 1 && rel[n] === dir[n]) n++;
+      score = Math.max(score, n);
+    }
+    if (score >= need) {
+      hits.push([score, m]);
+      best = Math.max(best, score);
+    }
+  }
+  return hits.filter(([s]) => s === best).map(([, m]) => m);
 }
 
 export function formatBytes(n: number): string {

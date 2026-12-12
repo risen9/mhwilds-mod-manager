@@ -109,7 +109,7 @@ export default function App() {
   const st = status.data;
   const healthIssues =
     (st?.valid && !st.reframework.installed ? 1 : 0) +
-    (st?.reframework.faultyFiles.length ? 1 : 0) +
+    (st?.reframework.faultyFiles.length && !st.reframework.faultyStale ? 1 : 0) +
     (library.data?.gameUpdated ? 1 : 0) +
     (library.data?.unmanaged.length ? 1 : 0);
 
