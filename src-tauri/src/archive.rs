@@ -185,7 +185,8 @@ impl ModOption {
             Some(i) if !i.name.trim().is_empty() => i.name.trim().to_string(),
             _ => {
                 let l = self.label.rsplit('/').next().unwrap_or(&self.label);
-                l.strip_suffix(".pak").or_else(|| l.strip_suffix(".PAK")).unwrap_or(l).to_string()
+                let lower = l.to_lowercase();
+                [".pak", ".json"].iter().find(|e| lower.ends_with(*e)).map_or(l, |e| &l[..l.len() - e.len()]).to_string()
             }
         }
     }
@@ -246,6 +247,7 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
 
     let mut by_root: BTreeMap<String, ModOption> = BTreeMap::new();
     let mut loose_paks: Vec<ModOption> = vec![];
+    let mut loose_json: BTreeMap<String, ModOption> = BTreeMap::new();
     let mut ignored = vec![];
     for (rel, path, size) in &all {
         let root = roots.iter().find(|r| is_under(rel, r)).cloned();
@@ -258,6 +260,14 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
                     files: vec![OptionFile { src: rel.clone(), dest: split(rel).1.to_string(), pak: true }],
                     size: *size,
                 });
+            } else if rel.to_lowercase().ends_with(".json") {
+                // Pose packs ship bare .json files that go in the game folder
+                // (that's where Fluffy puts them and where pose tools read
+                // them). Each folder of them is one option.
+                let (dir, name) = split(rel);
+                let opt = loose_json.entry(dir.to_string()).or_insert_with(|| ModOption { label: dir.to_string(), info: None, preview: None, files: vec![], size: 0 });
+                opt.files.push(OptionFile { src: rel.clone(), dest: name.to_string(), pak: false });
+                opt.size += size;
             } else if !is_doc(rel) && !is_archive(path) {
                 ignored.push(rel.clone());
             }
@@ -311,6 +321,23 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
         }
     }
     options.extend(loose_paks);
+    for (dir, mut opt) in loose_json {
+        // A preview image next to the poses, if there is one.
+        opt.preview = all
+            .iter()
+            .find(|(rel, _, _)| {
+                let (d, n) = split(rel);
+                let n = n.to_lowercase();
+                d == dir && [".png", ".jpg", ".jpeg", ".webp"].iter().any(|e| n.ends_with(e))
+            })
+            .map(|(rel, _, _)| rel.clone());
+        if dir.is_empty() {
+            // Loose at the top: name it after the first pose.
+            opt.label = opt.files[0].dest.clone();
+        }
+        opt.info = Some(ModInfo { category: "Poses".into(), ..Default::default() });
+        options.push(opt);
+    }
     Ok(ScanResult { options, ignored })
 }
 
@@ -394,6 +421,28 @@ mod tests {
         assert_eq!(s.options.len(), 2);
         assert_eq!(s.options[0].display_name(), "Blue one");
         assert_eq!(s.options[1].label, "Red");
+        fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn scans_pose_packs() {
+        let tmp = std::env::temp_dir().join(format!("wmm-pose-{}", uuid::Uuid::new_v4()));
+        // Bare poses at the top, plus a pack with two variants in folders.
+        write(&tmp, "a/Sit Pose Pack.json", "{}");
+        write(&tmp, "a/readme.txt", "r");
+        write(&tmp, "b/Dance/Dance 1.json", "{}");
+        write(&tmp, "b/Dance/Dance 2.json", "{}");
+        write(&tmp, "b/Dance/preview.jpg", "i");
+        write(&tmp, "b/Spread/Spread.json", "{}");
+        let a = scan(&tmp.join("a")).unwrap();
+        assert_eq!(a.options.len(), 1);
+        assert_eq!(a.options[0].display_name(), "Sit Pose Pack");
+        assert_eq!(a.options[0].files[0].dest, "Sit Pose Pack.json");
+        assert!(a.ignored.is_empty());
+        let b = scan(&tmp.join("b")).unwrap();
+        let got: Vec<(String, Vec<&str>)> = b.options.iter().map(|o| (o.display_name(), o.files.iter().map(|f| f.dest.as_str()).collect())).collect();
+        assert_eq!(got, vec![("Dance".to_string(), vec!["Dance 1.json", "Dance 2.json"]), ("Spread".to_string(), vec!["Spread.json"])]);
+        assert_eq!(b.options[0].preview.as_deref(), Some("Dance/preview.jpg"));
         fs::remove_dir_all(&tmp).ok();
     }
 }

@@ -6,7 +6,7 @@ import { afterInstalled } from "../lib/install";
 import { errText, useUi } from "../lib/store";
 import { Button, Modal } from "./ui";
 
-const optionName = (o: ModOption) => o.info?.name?.trim() || o.label.split("/").pop()!.replace(/\.pak$/i, "") || "Main files";
+const optionName = (o: ModOption) => o.info?.name?.trim() || o.label.split("/").pop()!.replace(/\.(pak|json)$/i, "") || "Main files";
 
 /** Shown when an archive holds several options (outfit pieces, colour
  * variants, addons): the user ticks which ones to install. Each ticked
