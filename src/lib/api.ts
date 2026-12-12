@@ -263,6 +263,7 @@ export function modKinds(m: InstalledMod): string[] {
     const p = f.path.toLowerCase();
     if (f.pak) k.add("Pak");
     else if (p.startsWith("natives/")) k.add("Loose files");
+    else if ((!p.includes("/") && p.endsWith(".json")) || p.includes("/poses/")) k.add("Pose");
     else if (p.startsWith("reframework/autorun/")) k.add("Script");
     else if (p.startsWith("reframework/plugins/")) k.add("Plugin");
     else if (p.startsWith("reframework/")) k.add("REF data");
