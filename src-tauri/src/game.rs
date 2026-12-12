@@ -132,6 +132,11 @@ pub struct RefStatus {
     pub plugins: usize,
     /// Files REFramework reported as missing or broken on the last run.
     pub faulty_files: Vec<String>,
+    /// When REFramework wrote that list (ms since epoch).
+    pub faulty_at: Option<i64>,
+    /// The list predates the installed REFramework, so it says nothing about
+    /// the current setup. It's rewritten the next time the game runs.
+    pub faulty_stale: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -156,26 +161,33 @@ fn count_files(dir: &Path, ext: &str) -> usize {
 pub fn ref_status(g: &GamePaths) -> RefStatus {
     let cfg = read_ref_config(g);
     let on = |k: &str| cfg.get(k).is_some_and(|v| v.eq_ignore_ascii_case("true"));
-    let faulty_files = fs::read_to_string(g.root.join("reframework_faulty_files.txt"))
+    let faulty_path = g.root.join("reframework_faulty_files.txt");
+    let mtime_ms = |p: &Path| fs::metadata(p).ok().and_then(|m| m.modified().ok()).map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis());
+    let faulty_at = mtime_ms(&faulty_path);
+    let dll_date = mtime_ms(&g.ref_dll());
+    let faulty_stale = matches!((faulty_at, dll_date), (Some(f), Some(d)) if f < d);
+    let faulty_files = fs::read_to_string(&faulty_path)
         .map(|t| {
             t.lines()
                 .filter_map(|l| {
                     // "error" 1 "Missing file" "Art/Model/....mesh"
                     let q: Vec<&str> = l.split('"').filter(|s| !s.trim().is_empty()).collect();
-                    q.last().filter(|_| q.len() >= 3).map(|p| format!("{} ({})", p.trim(), q.get(2).unwrap_or(&"").trim().to_lowercase()))
+                    q.last().filter(|p| q.len() >= 3 && !p.trim().eq_ignore_ascii_case("nil")).map(|p| format!("{} ({})", p.trim(), q.get(2).unwrap_or(&"").trim().to_lowercase()))
                 })
                 .collect()
         })
         .unwrap_or_default();
     RefStatus {
         installed: g.ref_dll().is_file(),
-        dll_date: fs::metadata(g.ref_dll()).ok().and_then(|m| m.modified().ok()).map(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis()),
+        dll_date,
         config_found: g.ref_config().is_file(),
         loose_files: on(KEY_LOOSE),
         pak_folder: on(KEY_PAK_DIR),
         scripts: count_files(&g.reframework().join("autorun"), ".lua"),
         plugins: count_files(&g.reframework().join("plugins"), ".dll"),
         faulty_files,
+        faulty_at,
+        faulty_stale,
     }
 }
 

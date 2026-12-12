@@ -134,7 +134,7 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
           </div>
         </Section>
 
-        <FluffySection onDone={refresh} />
+        <FluffySection onDone={refresh} settings={settings} />
 
         <Section title="Nexus Mods">
           <div>
@@ -276,7 +276,7 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
   );
 }
 
-function FluffySection({ onDone }: { onDone: () => void }) {
+function FluffySection({ onDone, settings }: { onDone: () => void; settings?: Settings }) {
   const { toast } = useUi();
   const [preview, setPreview] = useState<(FluffyPreview & { path: string }) | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; current: string } | null>(null);
@@ -329,6 +329,12 @@ function FluffySection({ onDone }: { onDone: () => void }) {
             {preview.entries} entries ({preview.archives} archives), {preview.installedSections} currently installed in Fluffy.
           </div>
           {preview.gamePath && <div className="mt-1 truncate text-xs text-muted">Fluffy's game folder: {preview.gamePath}</div>}
+          {preview.gamePath && settings?.gamePath && preview.gamePath.replace(/[\\/]+$/, "").toLowerCase() !== settings.gamePath.replace(/[\\/]+$/, "").toLowerCase() && (
+            <div className="mt-2 text-xs text-accent">
+              That's not the game folder this app uses ({settings.gamePath}). Your mods still import and get deployed here; Fluffy's files in the old folder are left
+              alone.
+            </div>
+          )}
           <div className="mt-3 flex gap-2">
             <Button variant="primary" onClick={run}>
               Import
@@ -354,7 +360,8 @@ function FluffySection({ onDone }: { onDone: () => void }) {
           <div className="text-sm text-fg">
             Imported {report.imported} mods, {report.enabled} enabled. Removed {report.removedFiles} files Fluffy had put in the game folder.
           </div>
-          {report.unmatched.length > 0 && (
+          {report.otherGamePath && <div>Fluffy's files in {report.otherGamePath} were left alone, since that's a different copy of the game.</div>}
+          {report.unmatched.length > 0 && !report.otherGamePath && (
             <div>
               Fluffy had these installed but they weren't in its Mods folder, so their files were left in place: {report.unmatched.join(", ")}
             </div>

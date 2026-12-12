@@ -5,8 +5,8 @@ import { AlertTriangle, CheckCircle2, Download, FolderOpen, RefreshCw, ShieldChe
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Badge, Button, PageHeader } from "../components/ui";
-import type { GameStatus, LibraryView, Settings } from "../lib/api";
-import { api, applySummary } from "../lib/api";
+import type { GameStatus, InstalledMod, LibraryView, Settings } from "../lib/api";
+import { api, applySummary, missingFileOwners } from "../lib/api";
 import { errText, useUi } from "../lib/store";
 
 function Card({ title, icon, tone = "ok", children, actions }: { title: string; icon?: ReactNode; tone?: "ok" | "warn" | "bad"; children: ReactNode; actions?: ReactNode }) {
@@ -37,6 +37,17 @@ export function HealthPage({ status, view, settings }: { status?: GameStatus; vi
   const lib = view?.library;
   const refMod = lib?.mods.find((m) => m.reframework);
   const byId = new Map((lib?.mods ?? []).map((m) => [m.id, m]));
+  const missingGroups = (() => {
+    const groups = new Map<string, { key: string; mods: InstalledMod[]; files: string[] }>();
+    for (const line of ref?.faultyFiles ?? []) {
+      const path = line.replace(/\s*\([^)]*\)\s*$/, "");
+      const owners = missingFileOwners(path, lib?.mods ?? []);
+      const key = owners.map((m) => m.id).join(",") || "none";
+      const g = groups.get(key) ?? groups.set(key, { key, mods: owners, files: [] }).get(key)!;
+      g.files.push(path);
+    }
+    return [...groups.values()].sort((a, b) => (a.key === "none" ? 1 : b.key === "none" ? -1 : b.files.length - a.files.length));
+  })();
   const refOutdated = !!refMod && !!latest.data && refMod.source?.fileName !== latest.data.tag;
 
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
@@ -176,16 +187,64 @@ export function HealthPage({ status, view, settings }: { status?: GameStatus; vi
           )}
         </Card>
 
-        {!!ref?.faultyFiles.length && (
-          <Card title={`REFramework couldn't load ${ref.faultyFiles.length} file${ref.faultyFiles.length === 1 ? "" : "s"}`} tone="bad">
-            <p>These are from REFramework's last run. Usually the mod needs an update for the current game version. Disable or update the mods that ship them.</p>
-            <ul className="max-h-48 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-xs">
-              {ref.faultyFiles.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </Card>
-        )}
+        {!!ref?.faultyFiles.length &&
+          (ref.faultyStale ? (
+            <Card title="REFramework's missing-file list is out of date" tone="ok">
+              <p>
+                It lists {ref.faultyFiles.length} file{ref.faultyFiles.length === 1 ? "" : "s"}, but it was written on {fmtDate(ref.faultyAt)}, before the REFramework you have now was
+                installed, so it describes an older setup. Nothing to fix. REFramework writes a fresh list the next time you play.
+              </p>
+            </Card>
+          ) : (
+            <Card title={`Mods asked for ${ref.faultyFiles.length} file${ref.faultyFiles.length === 1 ? "" : "s"} that aren't there`} tone="warn">
+              <p>
+                From REFramework's run on {fmtDate(ref.faultyAt)}. A mod points at a file it didn't ship, usually because only some parts of an outfit are switched on, a base
+                mod or addon is missing, or the mod is out of date after a game patch. The game skips the missing piece, so it's rarely a crash, but that part may look wrong.
+              </p>
+              <div className="space-y-2">
+                {missingGroups.map((g) => (
+                  <div key={g.key} className="rounded-md bg-panel-2 p-2">
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 text-sm text-fg">
+                        {g.mods.length ? (
+                          <>
+                            Probably from <span className="font-medium">{g.mods.map((m) => m.name).join(", ")}</span>
+                          </>
+                        ) : (
+                          <span className="text-muted">Not matched to a mod in your library (a pak mod, or one installed outside the app)</span>
+                        )}
+                      </div>
+                      {g.mods.some((m) => m.enabled) && (
+                        <Button
+                          disabled={busy === g.key}
+                          onClick={() =>
+                            run(
+                              g.key,
+                              () =>
+                                api.setModsEnabled(
+                                  g.mods.filter((m) => m.enabled).map((m) => m.id),
+                                  false,
+                                ),
+                              settings?.autoApply ? undefined : "Disabled. Press Apply in My Mods (or launch) to take it out of the game.",
+                            )
+                          }
+                        >
+                          Disable
+                        </Button>
+                      )}
+                    </div>
+                    <ul className="mt-1 max-h-32 overflow-auto font-mono text-xs">
+                      {g.files.map((f) => (
+                        <li key={f} className="truncate" title={f}>
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ))}
 
         <Card
           title={view?.conflicts.length ? `${view.conflicts.length} file${view.conflicts.length === 1 ? "" : "s"} shipped by more than one enabled mod` : "No conflicts between enabled mods"}

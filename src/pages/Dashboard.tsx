@@ -124,9 +124,9 @@ export function DashboardPage({ status, library, settings }: { status?: GameStat
                 ? "Loose file loader and pak_mods folder are both on."
                 : "The app turns on the loose file loader and the pak_mods folder the next time it applies your mods."}
             </Row>
-            {!!ref?.faultyFiles.length && (
-              <Row ok={false} title="REFramework flagged broken files" action={<Button onClick={() => setPage("health")}>Review</Button>}>
-                {ref.faultyFiles.length} file{ref.faultyFiles.length === 1 ? "" : "s"} failed to load after the last game update.
+            {!!ref?.faultyFiles.length && !ref.faultyStale && (
+              <Row ok={false} warn title="REFramework reported missing files" action={<Button onClick={() => setPage("health")}>Review</Button>}>
+                Mods asked for {ref.faultyFiles.length} file{ref.faultyFiles.length === 1 ? "" : "s"} that aren't there. The Health page shows which mods.
               </Row>
             )}
             {status?.fluffyDetected && (
