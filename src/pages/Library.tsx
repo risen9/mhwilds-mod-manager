@@ -51,6 +51,13 @@ interface Group {
 }
 
 /** Bundle a mod belongs to: its modinfo bundle, else its Nexus page, else itself. */
+/** Variants of one option in a bundle, like "Body Gloss Option (Oily)" and "(Wet)": only one is on at a time. */
+const exclusiveKey = (m: InstalledMod) => {
+  const n = m.name.trim();
+  const i = n.lastIndexOf("(");
+  return m.bundle && n.endsWith(")") && i > 0 ? `${m.bundle.toLowerCase()}|${n.slice(0, i).trim().toLowerCase()}` : null;
+};
+
 const groupKey = (m: InstalledMod) => (m.bundle ? `b:${m.bundle.toLowerCase()}` : m.source?.modId ? `n:${m.source.modId}` : m.id);
 
 export function LibraryPage({ view, settings, onChoose }: { view?: LibraryView; settings?: Settings; onChoose: (d: DownloadEvent) => void }) {
@@ -123,6 +130,16 @@ export function LibraryPage({ view, settings, onChoose }: { view?: LibraryView; 
             n++;
           }
     return out;
+  }, [all]);
+
+  // Variant sets with more than one choice installed.
+  const variantSets = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const m of all) {
+      const k = exclusiveKey(m);
+      if (k) n.set(k, (n.get(k) ?? 0) + 1);
+    }
+    return new Set([...n].filter(([, c]) => c > 1).map(([k]) => k));
   }, [all]);
 
   const matches = (m: InstalledMod) => {
@@ -346,6 +363,11 @@ export function LibraryPage({ view, settings, onChoose }: { view?: LibraryView; 
           {modKinds(m).map((k) => (
             <Badge key={k}>{k}</Badge>
           ))}
+          {child && variantSets.has(exclusiveKey(m) ?? "") && (
+            <span title="Only one of these variants can be on. Turning this on turns the others off.">
+              <Badge tone="accent">Pick one</Badge>
+            </span>
+          )}
           {clashBadge(m)}
         </div>
         <div className="truncate text-xs text-muted">{meta(m, child)}</div>

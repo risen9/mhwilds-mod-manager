@@ -77,6 +77,32 @@ pub struct InstalledMod {
     pub reframework: bool,
 }
 
+impl InstalledMod {
+    /// What the mod puts in the game: two mods with the same key are copies.
+    pub fn content_key(&self) -> String {
+        content_key(self.files.iter().map(|f| (f.path.as_str(), f.pak)), self.size)
+    }
+}
+
+pub fn content_key<'a>(files: impl Iterator<Item = (&'a str, bool)>, size: u64) -> String {
+    let set: std::collections::BTreeSet<String> = files.map(|(p, pak)| if pak { format!("pak:{}", p.to_lowercase()) } else { p.to_lowercase() }).collect();
+    format!("{size}|{}", set.into_iter().collect::<Vec<_>>().join("|"))
+}
+
+/// Variants of one option, like "Body Gloss Option (Oily)" and "(Wet)" in
+/// the same bundle: only one of them should be on. Returns the shared part.
+pub fn exclusive_key(m: &InstalledMod) -> Option<String> {
+    let name = m.name.trim();
+    if m.bundle.is_empty() || !name.ends_with(')') {
+        return None;
+    }
+    let base = name[..name.rfind('(')?].trim();
+    (!base.is_empty()).then(|| format!("{}|{}", m.bundle.to_lowercase(), base.to_lowercase()))
+}
+
+/// Bump when `Store::tidy` learns a new one-time fix.
+pub const TIDY_VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -118,6 +144,9 @@ pub struct Library {
     pub last_build_id: Option<String>,
     #[serde(default)]
     pub last_applied: Option<DateTime<Utc>>,
+    /// One-time library fixes already run (see `Store::tidy`).
+    #[serde(default)]
+    pub tidied: u32,
 }
 
 impl Default for Library {
@@ -130,6 +159,7 @@ impl Default for Library {
             deployed: BTreeMap::new(),
             last_build_id: None,
             last_applied: None,
+            tidied: TIDY_VERSION,
         }
     }
 }
@@ -338,8 +368,26 @@ impl Store {
     // ---------- library edits (take effect on apply) ----------
 
     pub fn set_enabled(&mut self, ids: &[String], enable: bool) -> Result<()> {
+        let mut picked: HashSet<String> = HashSet::new();
         for id in ids {
             let i = self.find(id)?;
+            let excl = exclusive_key(&self.lib.mods[i]);
+            if enable && let Some(k) = &excl {
+                // Turning on a whole bundle picks the first of each set of variants.
+                if !picked.insert(k.clone()) {
+                    continue;
+                }
+                let others: Vec<String> = self.lib.mods.iter().filter(|m| m.id != *id && m.enabled && exclusive_key(m).as_ref() == Some(k)).map(|m| m.id.clone()).collect();
+                if ids.len() > 1 && !others.is_empty() {
+                    // One is already on: keep that choice.
+                    continue;
+                }
+                for o in others {
+                    let j = self.find(&o)?;
+                    self.lib.mods[j].enabled = false;
+                    self.mark_in_profile(&o, false);
+                }
+            }
             self.lib.mods[i].enabled = enable;
             self.mark_in_profile(id, enable);
         }
@@ -384,6 +432,87 @@ impl Store {
         // next apply removes them.
         fs::remove_dir_all(g.library().join(id)).ok();
         self.save()
+    }
+
+    // ---------- clean-up ----------
+
+    /// Fix up libraries from older versions. Safe to run on every load:
+    /// - mods installed twice (an earlier Fluffy import could add everything
+    ///   again) are merged into one;
+    /// - once: loose paks that share a name ("[MM] Essential Files - ...")
+    ///   are grouped into one bundle.
+    ///
+    /// Returns how many duplicates were removed.
+    pub fn tidy(&mut self, g: &GamePaths) -> Result<usize> {
+        let mut changed = false;
+        let removed = self.merge_duplicates(g);
+        changed |= removed > 0;
+        if self.lib.tidied < 1 {
+            group_loose_paks(&mut self.lib.mods);
+        }
+        if self.lib.tidied < TIDY_VERSION {
+            self.lib.tidied = TIDY_VERSION;
+            changed = true;
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    fn merge_duplicates(&mut self, g: &GamePaths) -> usize {
+        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, m) in self.lib.mods.iter().enumerate() {
+            if !m.files.is_empty() {
+                groups.entry(m.content_key()).or_default().push(i);
+            }
+        }
+        let mut drop: HashMap<String, String> = HashMap::new(); // dropped id -> kept id
+        for idx in groups.into_values().filter(|v| v.len() > 1) {
+            // Keep the one that's on (then the managed REFramework, then one with a Nexus link).
+            let keep = *idx
+                .iter()
+                .max_by_key(|&&i| {
+                    let m = &self.lib.mods[i];
+                    (m.enabled, m.reframework, m.source.is_some(), m.preview.is_some(), std::cmp::Reverse(i))
+                })
+                .unwrap();
+            for &i in &idx {
+                if i == keep {
+                    continue;
+                }
+                let d = self.lib.mods[i].clone();
+                let k = &mut self.lib.mods[keep];
+                if k.source.is_none() {
+                    k.source = d.source.clone();
+                }
+                if k.bundle.is_empty() {
+                    k.bundle = d.bundle.clone();
+                }
+                drop.insert(d.id.clone(), k.id.clone());
+            }
+        }
+        if drop.is_empty() {
+            return 0;
+        }
+        self.lib.mods.retain(|m| !drop.contains_key(&m.id));
+        for p in &mut self.lib.profiles {
+            let mut seen = HashSet::new();
+            p.enabled = p.enabled.iter().map(|id| drop.get(id).cloned().unwrap_or_else(|| id.clone())).filter(|id| seen.insert(id.clone())).collect();
+        }
+        // The kept copy has the same files, so what's in the game folder now
+        // simply belongs to it.
+        for d in self.lib.deployed.values_mut() {
+            if let Some(k) = drop.get(&d.mod_id) {
+                d.mod_id = k.clone();
+            }
+        }
+        for id in drop.keys() {
+            if is_simple_id(id) {
+                fs::remove_dir_all(g.library().join(id)).ok();
+            }
+        }
+        drop.len()
     }
 
     // ---------- profiles ----------
@@ -684,6 +813,33 @@ pub fn move_file(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Loose paks that aren't part of a bundle but share a name prefix
+/// ("[MM] Essential Files - Body Gloss Option (Oily)", "... - Body Pubic
+/// Option") belong together.
+pub fn group_loose_paks(mods: &mut [InstalledMod]) {
+    let prefix = |m: &InstalledMod| -> Option<String> {
+        if !m.bundle.is_empty() || m.reframework || m.files.is_empty() || !m.files.iter().all(|f| f.pak) {
+            return None;
+        }
+        let (p, _) = m.name.split_once(" - ")?;
+        let p = p.trim();
+        (!p.is_empty()).then(|| p.to_string())
+    };
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for m in mods.iter() {
+        if let Some(p) = prefix(m) {
+            *count.entry(p.to_lowercase()).or_default() += 1;
+        }
+    }
+    for m in mods.iter_mut() {
+        if let Some(p) = prefix(m)
+            && count.get(&p.to_lowercase()).is_some_and(|&n| n > 1)
+        {
+            m.bundle = archive::bundle_name(&p);
+        }
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -819,4 +975,48 @@ pub mod tests {
         assert!(clean_rel("../evil.dll").is_none());
         assert!(clean_rel("C:/Windows/x").is_none());
     }
+
+    #[test]
+    fn tidy_merges_duplicates_and_groups_paks() {
+        let (root, g) = fake_game();
+        let mut s = Store::load(root.join("library.json"));
+        s.lib.tidied = 0;
+        let files = [("[MM] Ashara/modinfo.ini", "name=01. Ashara\nNameAsBundle=Ashara"), ("[MM] Ashara/natives/STM/a.mesh", "m"), ("[MM] Ashara - Textures.pak", "t")];
+        install(&mut s, &g, &root, "a1", &files, &[0, 1]);
+        install(&mut s, &g, &root, "a2", &files, &[0, 1]);
+        let ess = [("[MM] Essential Files - Body Gloss Option (Oily).pak", "o"), ("[MM] Essential Files - Body Gloss Option (Wet).pak", "w"), ("[MM] Essential Files - Body Pubic Option.pak", "p")];
+        for (n, body) in ess {
+            install(&mut s, &g, &root, n.trim_end_matches(".pak"), &[(n, body)], &[0]);
+        }
+        // Older versions installed loose paks without a bundle.
+        for m in s.lib.mods.iter_mut().filter(|m| m.name.contains("Essential")) {
+            m.bundle.clear();
+        }
+        s.apply(&g).unwrap();
+        assert_eq!(s.lib.mods.len(), 7);
+        assert_eq!(s.conflicts().len(), 1, "the copies clash with each other");
+
+        assert_eq!(s.tidy(&g).unwrap(), 2);
+        assert_eq!(s.lib.mods.len(), 5);
+        assert!(s.conflicts().is_empty());
+        let ess: Vec<&str> = s.lib.mods.iter().filter(|m| m.name.contains("Essential")).map(|m| m.bundle.as_str()).collect();
+        assert_eq!(ess, vec!["Essential Files"; 3]);
+        assert_eq!(s.lib.profiles[0].enabled.len(), 5);
+        assert!(s.lib.deployed.values().all(|d| s.lib.mods.iter().any(|m| m.id == d.mod_id)));
+        s.apply(&g).unwrap();
+        assert_eq!(fs::read_dir(g.pak_mods()).unwrap().count(), 4);
+        assert_eq!(s.tidy(&g).unwrap(), 0);
+
+        // Oily and Wet are variants of one option: only one stays on.
+        let id = |n: &str| s.lib.mods.iter().find(|m| m.name.ends_with(n)).unwrap().id.clone();
+        let (oily, wet, pubic) = (id("(Oily)"), id("(Wet)"), id("Pubic Option"));
+        s.set_enabled(std::slice::from_ref(&wet), true).unwrap();
+        let on = |s: &Store, x: &str| s.lib.mods.iter().find(|m| m.id == x).unwrap().enabled;
+        assert!(on(&s, &wet) && !on(&s, &oily) && on(&s, &pubic));
+        s.set_enabled(&[oily.clone(), wet.clone(), pubic.clone()], false).unwrap();
+        s.set_enabled(&[oily.clone(), wet.clone(), pubic.clone()], true).unwrap();
+        assert!(on(&s, &oily) && !on(&s, &wet) && on(&s, &pubic));
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
 }

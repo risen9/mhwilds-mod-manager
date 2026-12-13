@@ -194,8 +194,11 @@ struct LibraryView {
 
 #[tauri::command]
 fn get_library(state: State<AppState>) -> LibraryView {
-    let st = state.store.lock().unwrap();
+    let mut st = state.store.lock().unwrap();
     let g = state.game().ok();
+    if let Some(g) = &g {
+        st.tidy(g).ok();
+    }
     let build = g.as_ref().and_then(game::build_id);
     LibraryView {
         library: st.lib.clone(),

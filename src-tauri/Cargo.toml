@@ -1,6 +1,6 @@
 [package]
 name = "wilds-mod-manager"
-version = "0.1.2"
+version = "0.1.3"
 description = "Mod manager for Monster Hunter Wilds"
 authors = ["Wilds Mod Manager contributors"]
 license = ""
