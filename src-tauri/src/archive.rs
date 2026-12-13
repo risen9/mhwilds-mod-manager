@@ -320,6 +320,23 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
             p.info = Some(ModInfo { name: stem.clone(), bundle: bundle.clone(), category: category.clone().unwrap_or_default(), ..Default::default() });
         }
     }
+    // Paks that share a name prefix but have no folder ("[MM] Essential
+    // Files - Body Gloss Option (Oily).pak", "... - Body Pubic Option.pak")
+    // are options of one mod.
+    let prefix_of = |p: &ModOption| p.info.is_none().then(|| p.display_name()).and_then(|n| n.split_once(" - ").map(|(a, _)| a.trim().to_string())).filter(|a| !a.is_empty());
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for p in &loose_paks {
+        if let Some(a) = prefix_of(p) {
+            *counts.entry(a.to_lowercase()).or_default() += 1;
+        }
+    }
+    for p in &mut loose_paks {
+        if let Some(a) = prefix_of(p)
+            && counts.get(&a.to_lowercase()).is_some_and(|&n| n > 1)
+        {
+            p.info = Some(ModInfo { name: p.display_name(), bundle: bundle_name(&a), ..Default::default() });
+        }
+    }
     options.extend(loose_paks);
     for (dir, mut opt) in loose_json {
         // A preview image next to the poses, if there is one.
@@ -339,6 +356,18 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
         options.push(opt);
     }
     Ok(ScanResult { options, ignored })
+}
+
+/// "[MM] Essential Files" -> "Essential Files": drop an author tag in front.
+pub fn bundle_name(prefix: &str) -> String {
+    let p = prefix.trim();
+    if p.starts_with('[')
+        && let Some(i) = p.find(']')
+        && !p[i + 1..].trim().is_empty()
+    {
+        return p[i + 1..].trim().to_string();
+    }
+    p.to_string()
 }
 
 fn split(rel: &str) -> (&str, &str) {

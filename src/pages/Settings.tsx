@@ -359,6 +359,7 @@ function FluffySection({ onDone, settings }: { onDone: () => void; settings?: Se
         <div className="space-y-1 rounded-md border border-line bg-panel-2 p-3 text-xs text-muted">
           <div className="text-sm text-fg">
             Imported {report.imported} mods, {report.enabled} enabled. Removed {report.removedFiles} files Fluffy had put in the game folder.
+            {report.skipped > 0 && ` Skipped ${report.skipped} that ${report.skipped > 1 ? "were" : "was"} already in your library.`}
           </div>
           {report.otherGamePath && <div>Fluffy's files in {report.otherGamePath} were left alone, since that's a different copy of the game.</div>}
           {report.unmatched.length > 0 && !report.otherGamePath && (

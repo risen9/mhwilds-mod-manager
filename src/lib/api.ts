@@ -194,6 +194,8 @@ export interface FluffyReport {
   unmatched: string[];
   failed: string[];
   removedFiles: number;
+  /** Already in the library, or in Fluffy's folder twice. */
+  skipped: number;
   /** Fluffy was set up for another copy of the game; its files there were left alone. */
   otherGamePath?: string | null;
 }

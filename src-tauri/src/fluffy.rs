@@ -175,9 +175,17 @@ pub struct ImportReport {
     /// Archives that couldn't be read.
     pub failed: Vec<String>,
     pub removed_files: usize,
+    /// Mods that were already in the library (or in Fluffy's folder twice).
+    pub skipped: usize,
     /// Fluffy deployed into a different game folder (the game moved). Its
     /// files there were left alone.
     pub other_game_path: Option<String>,
+}
+
+/// Size as `Store::add_option` counts it (each destination once).
+fn dedup_size(c: &Candidate) -> u64 {
+    let mut seen = HashSet::new();
+    c.opt.files.iter().filter(|f| seen.insert(f.dest.to_lowercase())).map(|f| fs::metadata(c.base.join(&f.src)).map(|m| m.len()).unwrap_or(0)).sum()
 }
 
 struct Candidate {
@@ -268,6 +276,38 @@ pub fn import(store: &mut Store, g: &GamePaths, picked: &Path, progress: &dyn Fn
             report.unmatched.push(s.name.clone());
         }
     }
+
+    // The same mod can be in Fluffy's folder twice (an archive and the
+    // folder it was unpacked to) and may already be in our library from an
+    // earlier import: add each one only once.
+    let content = |c: &Candidate| crate::mods::content_key(c.opt.files.iter().map(|f| (f.dest.as_str(), f.pak)), dedup_size(c));
+    let have: HashSet<String> = store.lib.mods.iter().map(|m| m.content_key()).collect();
+    let mut by_key: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut keep = vec![true; candidates.len()];
+    for i in 0..candidates.len() {
+        let k = content(&candidates[i]);
+        if have.contains(&k) {
+            keep[i] = false;
+            report.skipped += 1;
+            continue;
+        }
+        match by_key.get(&k).copied() {
+            None => {
+                by_key.insert(k, i);
+            }
+            Some(j) => {
+                // Keep the one Fluffy had installed; take the Nexus link from either.
+                let (win, lose) = if candidates[j].section.is_none() && candidates[i].section.is_some() { (i, j) } else { (j, i) };
+                if candidates[win].meta.source.is_none() {
+                    candidates[win].meta.source = candidates[lose].meta.source.clone();
+                }
+                keep[lose] = false;
+                report.skipped += 1;
+                by_key.insert(k, win);
+            }
+        }
+    }
+    let mut candidates: Vec<Candidate> = candidates.into_iter().zip(keep).filter(|(_, k)| *k).map(|(c, _)| c).collect();
 
     // Enabled ones first, in Fluffy's install order (later wins there too).
     candidates.sort_by_key(|c| c.section.unwrap_or(usize::MAX));
@@ -414,4 +454,33 @@ mod tests {
         assert_eq!(fs::read_to_string(g.natives().join("STM/a.mesh")).unwrap(), "mesh");
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
+
+    #[test]
+    fn importing_twice_adds_nothing_new() {
+        let (root, g) = fake_game();
+        let fluffy = root.parent().unwrap().join("Fluffy Mod Manager");
+        let mods = mods_dir(&fluffy);
+        fs::create_dir_all(mods.join("[MM] Akuma/natives/STM")).unwrap();
+        fs::write(mods.join("[MM] Akuma/natives/STM/a.mesh"), "mesh").unwrap();
+        // The archive Fluffy unpacked into that folder is still there too.
+        make_zip(&mods.join("Akuma-100-1-0-1763326731.zip"), &[("[MM] Akuma/natives/STM/a.mesh", "mesh")]);
+        fs::write(mods.join("[MM] Essential Files - Gloss (Oily).pak"), "o").unwrap();
+        fs::write(mods.join("[MM] Essential Files - Gloss (Wet).pak"), "w").unwrap();
+        fs::write(installed_ini(&fluffy), "GameInstallPath=E:\\Old\\MonsterHunterWilds\n[[MM] Akuma]\nfile=natives\\STM\\a.mesh\n").unwrap();
+
+        let mut s = Store::load(root.join("library.json"));
+        let r = import(&mut s, &g, &fluffy, &|_, _, _| {}).unwrap();
+        assert_eq!((r.imported, r.enabled, r.skipped), (3, 1, 1));
+        let akuma = s.lib.mods.iter().find(|m| m.name.contains("Akuma")).unwrap();
+        assert!(akuma.enabled);
+        assert_eq!(akuma.source.as_ref().unwrap().mod_id, 100, "keeps the Nexus link from the archive");
+        let ess: Vec<&str> = s.lib.mods.iter().filter(|m| m.name.contains("Gloss")).map(|m| m.bundle.as_str()).collect();
+        assert_eq!(ess, vec!["Essential Files", "Essential Files"]);
+
+        let r = import(&mut s, &g, &fluffy, &|_, _, _| {}).unwrap();
+        assert_eq!((r.imported, r.skipped), (0, 4));
+        assert_eq!(s.lib.mods.len(), 3);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
 }
