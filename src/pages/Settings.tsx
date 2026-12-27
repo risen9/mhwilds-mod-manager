@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Badge, Button, PageHeader, Toggle } from "../components/ui";
 import type { FluffyPreview, FluffyReport, Settings } from "../lib/api";
 import { api, formatBytes } from "../lib/api";
+import { MANGIE_PATREON, pickArmorTool } from "../lib/armorTool";
 import { ACCENTS, usePrefs } from "../lib/prefs";
 import { errText, useUi } from "../lib/store";
 
@@ -135,6 +136,29 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
         </Section>
 
         <FluffySection onDone={refresh} settings={settings} />
+
+        <Section title="Mangie's armor tool">
+          <div>
+            <div className="mb-1 text-sm">Armor Replacement Editor</div>
+            <div className="flex gap-2">
+              <input readOnly value={settings?.armorToolPath ?? ""} placeholder="Not set" className="flex-1 rounded-md border border-line bg-panel-2 px-3 py-2 text-sm" />
+              {settings?.armorToolPath && (
+                <Button variant="ghost" onClick={() => api.setArmorTool(null).then(refresh, (e) => toast(errText(e), "error"))}>
+                  Clear
+                </Button>
+              )}
+              <Button onClick={() => pickArmorTool().then((ok) => ok && refresh(), (e) => toast(errText(e), "error"))}>Browse…</Button>
+            </div>
+            <div className="mt-1 text-xs text-muted">
+              Lets you change which armor Mangie's outfits replace, from an outfit's menu in My Mods. The tool is made by Mangie and isn't included here. It comes with the essential
+              files on{" "}
+              <a className="cursor-pointer text-accent underline" onClick={() => openUrl(MANGIE_PATREON)}>
+                Mangie's Patreon
+              </a>
+              ; pick MMArmorReplacementEditor.exe from your own copy.
+            </div>
+          </div>
+        </Section>
 
         <Section title="Nexus Mods">
           <div>

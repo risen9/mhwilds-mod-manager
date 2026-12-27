@@ -5,6 +5,15 @@ Every release needs a `## vX.Y.Z` section here before its version is bumped in
 becomes the GitHub release notes.
 Write for players, not developers: what changed for them, in plain words.
 
+## v0.1.5
+
+### New
+- **Change which armor Mangie's outfits replace.** Pick "Change armor…" in the menu of one of Mangie's outfits in My Mods. The app opens your own copy of Mangie's Armor Replacement Editor, hands it a copy of the outfit and its optional parts, and adds the result to My Mods when you're done. Your original stays installed, just switched off.
+- The tool is Mangie's and isn't included in the app. You need your own copy from Mangie's Patreon, and you choose it once, in Settings or the first time you use it.
+
+### Fixed
+- The menu of the last mods in My Mods is no longer cut off.
+
 ## v0.1.4
 
 ### New

@@ -17,6 +17,8 @@ export interface Settings {
   /** Apply every change to the game folder right away. */
   autoApply: boolean;
   refChannel: "nightly" | "stable";
+  /** The user's own copy of Mangie's Armor Replacement Editor. */
+  armorToolPath?: string | null;
 }
 
 export interface RefStatus {
@@ -109,6 +111,8 @@ export interface LibraryView {
   pending: Pending;
   conflicts: Conflict[];
   unmanaged: string[];
+  /** Mods Mangie's armor tool can change: id -> armor it replaces now. */
+  armor: Record<string, string>;
   gameUpdated: boolean;
 }
 
@@ -218,6 +222,18 @@ export interface FluffyReport {
   otherGamePath?: string | null;
 }
 
+export interface ArmorPrepared {
+  /** Folder to pick in Mangie's tool. */
+  folder: string;
+  armor: string;
+  parts: string[];
+}
+
+export interface ArmorReport {
+  changed: { from: string; to: string; installed: InstalledMod[]; leftBehind: string[] };
+  applyError?: string | null;
+}
+
 export interface RefRelease {
   channel: string;
   tag: string;
@@ -252,6 +268,14 @@ export const api = {
 
   fluffyPreview: (path: string) => invoke<FluffyPreview>("fluffy_preview", { path }),
   fluffyImport: (path: string) => invoke<FluffyReport>("fluffy_import", { path }),
+  setArmorTool: (path: string | null) => invoke<void>("set_armor_tool", { path }),
+  armorPrepare: (id: string) => invoke<ArmorPrepared>("armor_prepare", { id }),
+  /** Opens the tool; resolves when the user closes it. */
+  armorRun: () => invoke<void>("armor_run"),
+  /** Null if the tool hasn't changed anything. */
+  armorFinish: () => invoke<ArmorReport | null>("armor_finish"),
+  armorCancel: () => invoke<void>("armor_cancel"),
+
   refLatest: (channel: string) => invoke<RefRelease>("ref_latest", { channel }),
   installReframework: (channel: string) => invoke<InstalledMod>("install_reframework", { channel }),
   fixRefSettings: () => invoke<boolean>("fix_ref_settings"),
