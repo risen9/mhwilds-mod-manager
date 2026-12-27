@@ -353,7 +353,7 @@ mod tests {
     fn change(folder: &Path) {
         let files: Vec<PathBuf> = walkdir::WalkDir::new(folder).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
         for f in files {
-            let rel = f.strip_prefix(folder).unwrap().to_string_lossy().to_string();
+            let rel = f.strip_prefix(folder).unwrap().to_string_lossy().replace('\\', "/");
             let to = folder.join(rel.replace("/041/001/", "/081/000/").replace("_041_001", "_081_000"));
             if to != f {
                 fs::create_dir_all(to.parent().unwrap()).unwrap();
