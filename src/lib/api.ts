@@ -141,6 +141,8 @@ export interface ModOption {
 
 export interface Staged {
   stagingId: string;
+  /** Folder the archive was unpacked to. */
+  dir: string;
   scan: { options: ModOption[]; ignored: string[] };
 }
 
@@ -256,6 +258,11 @@ export const api = {
 export function modImage(m: InstalledMod, libraryDir?: string | null): string | undefined {
   if (m.preview && libraryDir) return convertFileSrc(`${libraryDir}\\${m.id}\\${m.preview}`);
   return m.thumbnailUrl ?? undefined;
+}
+
+/** An option's own preview image, while its archive is still unpacked for the picker. */
+export function optionImage(s: Staged, o: ModOption): string | undefined {
+  return o.preview ? convertFileSrc(`${s.dir}\\${o.preview.replace(/\//g, "\\")}`) : undefined;
 }
 
 /** What kind of files a mod installs, for badges. */

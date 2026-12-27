@@ -181,6 +181,8 @@ pub struct InstallMeta {
 #[serde(rename_all = "camelCase")]
 pub struct Staged {
     pub staging_id: String,
+    /// Where the unpacked files are, so the picker can show preview images.
+    pub dir: String,
     pub scan: ScanResult,
 }
 
@@ -744,7 +746,7 @@ pub fn stage(g: &GamePaths, archive_path: &Path) -> Result<Staged> {
         fs::remove_dir_all(&dir).ok();
         bail!("Nothing to install was found: no natives or reframework folder, no .pak files and no modinfo.ini.");
     }
-    Ok(Staged { staging_id, scan })
+    Ok(Staged { staging_id, dir: dir.to_string_lossy().to_string(), scan })
 }
 
 pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {

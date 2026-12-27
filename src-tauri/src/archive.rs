@@ -16,6 +16,8 @@ use walkdir::WalkDir;
 const ARCHIVE_EXTS: &[&str] = &["zip", "7z", "rar"];
 /// Files at the top of a mod folder that are documentation, not game files.
 const DOC_EXTS: &[&str] = &["txt", "md", "pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp", "url", "html", "htm", "rtf", "docx"];
+/// Image types the app can show as a preview.
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 /// Top-level folders that hold game files.
 const GAME_DIRS: &[&str] = &["natives", "reframework"];
 
@@ -29,6 +31,10 @@ pub fn is_archive(p: &Path) -> bool {
 
 pub fn is_pak(p: &Path) -> bool {
     ext_of(p) == "pak"
+}
+
+pub fn is_image(p: &Path) -> bool {
+    IMAGE_EXTS.contains(&ext_of(p).as_str())
 }
 
 /// Extract `archive` into `dest`, then extract any archives nested inside it
@@ -281,8 +287,7 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
             continue;
         }
         if top_level && is_doc(inner) {
-            let l = inner.to_lowercase();
-            if [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].iter().any(|e| l.ends_with(e)) && opt.preview.is_none() {
+            if is_image(path) && opt.preview.is_none() {
                 opt.preview = Some(rel.clone());
             }
             continue;
@@ -343,9 +348,7 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
         opt.preview = all
             .iter()
             .find(|(rel, _, _)| {
-                let (d, n) = split(rel);
-                let n = n.to_lowercase();
-                d == dir && [".png", ".jpg", ".jpeg", ".webp"].iter().any(|e| n.ends_with(e))
+                split(rel).0 == dir && is_image(Path::new(rel))
             })
             .map(|(rel, _, _)| rel.clone());
         if dir.is_empty() {
@@ -355,7 +358,29 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
         opt.info = Some(ModInfo { category: "Poses".into(), ..Default::default() });
         options.push(opt);
     }
+    find_previews(&mut options, &all.iter().map(|(rel, _, _)| rel.as_str()).collect::<Vec<_>>());
     Ok(ScanResult { options, ignored })
+}
+
+/// Fill in previews for options that don't carry their own image: one named
+/// after the option next to it ("Red.pak" or "Red/" with "Red.png"), else the
+/// image in a pak's folder when that pak is the only option there.
+fn find_previews(options: &mut [ModOption], files: &[&str]) {
+    let images: Vec<&str> = files.iter().copied().filter(|f| is_image(Path::new(f))).collect();
+    let is_loose_pak = |o: &ModOption| is_pak(Path::new(&o.label)) && o.files.len() == 1 && o.files[0].src == o.label;
+    let mut per_dir: HashMap<String, usize> = HashMap::new();
+    for o in options.iter() {
+        let dir = if is_loose_pak(o) { split(&o.label).0 } else { &o.label };
+        *per_dir.entry(dir.to_string()).or_default() += 1;
+    }
+    for o in options.iter_mut().filter(|o| o.preview.is_none() && !o.label.is_empty()) {
+        let pak = is_loose_pak(o);
+        let own = if pak { &o.label[..o.label.len() - ".pak".len()] } else { &o.label }.to_lowercase();
+        let named = images.iter().find(|i| i.rfind('.').is_some_and(|d| i[..d].to_lowercase() == own));
+        let dir = split(&o.label).0;
+        let beside = || images.iter().find(|i| split(i).0 == dir).filter(|_| pak && per_dir.get(dir) == Some(&1));
+        o.preview = named.or_else(beside).map(|i| i.to_string());
+    }
 }
 
 /// "[MM] Essential Files" -> "Essential Files": drop an author tag in front.
@@ -450,6 +475,33 @@ mod tests {
         assert_eq!(s.options.len(), 2);
         assert_eq!(s.options[0].display_name(), "Blue one");
         assert_eq!(s.options[1].label, "Red");
+        fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn finds_previews_beside_options() {
+        let tmp = std::env::temp_dir().join(format!("wmm-prev-{}", uuid::Uuid::new_v4()));
+        // Images named after each option.
+        write(&tmp, "a/Red.pak", "p");
+        write(&tmp, "a/red.PNG", "i");
+        write(&tmp, "a/Blue.pak", "p");
+        write(&tmp, "a/Hat/natives/STM/a.tex", "t");
+        write(&tmp, "a/Hat.jpg", "i");
+        // One pak per folder, each with its own image; a shared folder is ambiguous.
+        write(&tmp, "b/One/x.pak", "p");
+        write(&tmp, "b/One/shot.webp", "i");
+        write(&tmp, "b/Two/y.pak", "p");
+        write(&tmp, "b/Two/z.pak", "p");
+        write(&tmp, "b/Two/shot.png", "i");
+        let previews = |d: &str| -> HashMap<String, Option<String>> { scan(&tmp.join(d)).unwrap().options.into_iter().map(|o| (o.label, o.preview)).collect() };
+        let a = previews("a");
+        assert_eq!(a["Red.pak"].as_deref(), Some("red.PNG"));
+        assert_eq!(a["Blue.pak"], None);
+        assert_eq!(a["Hat"].as_deref(), Some("Hat.jpg"));
+        let b = previews("b");
+        assert_eq!(b["One/x.pak"].as_deref(), Some("One/shot.webp"));
+        assert_eq!(b["Two/y.pak"], None);
+        assert_eq!(b["Two/z.pak"], None);
         fs::remove_dir_all(&tmp).ok();
     }
 
