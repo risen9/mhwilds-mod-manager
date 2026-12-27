@@ -8,7 +8,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import type { DownloadEvent } from "./lib/api";
 import { api, applySummary } from "./lib/api";
-import { installLocalFile, onDownloadEvent } from "./lib/install";
+import { browserEntryId, installLocalFile, onDownloadEvent } from "./lib/install";
 import { applyAccent, usePrefs } from "./lib/prefs";
 import { errText, useUi } from "./lib/store";
 import { DashboardPage } from "./pages/Dashboard";
@@ -21,7 +21,6 @@ import { StorePage } from "./pages/Store";
 export default function App() {
   const qc = useQueryClient();
   const { page, setPage, toast } = useUi();
-  const [choice, setChoice] = useState<DownloadEvent | null>(null);
   const [dragging, setDragging] = useState(false);
   const accent = usePrefs((s) => s.accent);
   useEffect(() => applyAccent(accent), [accent]);
@@ -36,7 +35,7 @@ export default function App() {
         setDragging(false);
         const files = p.paths.filter((x) => /\.(zip|7z|rar|pak)$/i.test(x));
         if (!files.length) return toast("Drop a .zip, .7z, .rar or .pak file to install it.", "error");
-        for (const f of files) await installLocalFile(f, setChoice);
+        for (const f of files) await installLocalFile(f);
         qc.invalidateQueries({ queryKey: ["library"] });
       }
     });
@@ -71,14 +70,14 @@ export default function App() {
         );
         if (busy) continue;
         setPage("downloads");
-        api.installFromNexus(link).catch((e) => toast(errText(e), "error"));
+        const hold = useUi.getState().downloads[browserEntryId(link.modId, link.fileId)]?.hold;
+        api.installFromNexus(link, hold).catch((e) => toast(errText(e), "error"));
       }
     };
     const unsubs = [
       listen<DownloadEvent>("download", (e) => {
         onDownloadEvent(e.payload);
         if (e.payload.status === "installed") toast(`Installed ${e.payload.name}`, "ok");
-        if (e.payload.status === "choose") setChoice(e.payload);
         if (e.payload.status === "error") toast(`${e.payload.name}: ${e.payload.error}`, "error");
       }),
       listen("library-changed", () => {
@@ -135,9 +134,9 @@ export default function App() {
       <main className="min-w-0 flex-1">
         {page === "dashboard" && <DashboardPage status={status.data} library={library.data} settings={settings.data} />}
         {page === "store" && <StorePage settings={settings.data} library={library.data} />}
-        {page === "library" && <LibraryPage view={library.data} settings={settings.data} onChoose={setChoice} />}
+        {page === "library" && <LibraryPage view={library.data} settings={settings.data} />}
         {page === "health" && <HealthPage status={status.data} view={library.data} settings={settings.data} />}
-        {page === "downloads" && <DownloadsPage onChoose={setChoice} />}
+        {page === "downloads" && <DownloadsPage />}
         {page === "settings" && <SettingsPage settings={settings.data} />}
       </main>
       {dragging && (
@@ -149,7 +148,7 @@ export default function App() {
           </div>
         </div>
       )}
-      <ChoiceModal download={choice} onDone={() => setChoice(null)} />
+      <ChoiceModal />
       <Toasts />
     </div>
   );

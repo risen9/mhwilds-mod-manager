@@ -1,15 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { installFiles } from "../lib/install";
+import { downloadMod } from "../lib/install";
 import type { ModSummary } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
-import { FileList } from "./FileList";
-import { Modal, Spinner } from "./ui";
 
-/** Opened by a card's download button. A mod with one current file installs
- * straight away; otherwise the user picks files or variants. */
-export function QuickInstall({ mod, installed, onClose }: { mod: ModSummary | null; installed: Set<string>; onClose: () => void }) {
+/** A card's download button: looks up the mod's files and downloads all the
+ * current ones. Picking components happens once they're in. */
+export function QuickInstall({ mod, onClose }: { mod: ModSummary | null; onClose: () => void }) {
   const toast = useUi((s) => s.toast);
   const q = useQuery({
     queryKey: ["details", mod?.source, mod?.id],
@@ -17,46 +15,22 @@ export function QuickInstall({ mod, installed, onClose }: { mod: ModSummary | nu
     enabled: !!mod,
   });
   const d = q.data && mod && q.data.id === mod.id ? q.data : undefined;
-  const current = d?.files.filter((f) => !f.archived) ?? [];
-  const direct = !!d && current.length === 1;
 
-  const done = useRef<string | null>(null);
+  // The mod whose download was started, so a re-render can't start it twice.
+  const started = useRef<ModSummary | null>(null);
   useEffect(() => {
-    const k = d ? `${d.source}:${d.id}` : null;
-    if (direct && d && done.current !== k) {
-      done.current = k;
-      installFiles(d, current);
+    if (!mod) started.current = null;
+    else if (d && started.current !== mod) {
+      started.current = mod;
+      downloadMod(d);
       onClose();
     }
-  }, [direct, d]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mod, d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (q.error) {
+    if (mod && q.error) {
       toast(errText(q.error), "error");
       onClose();
     }
-  }, [q.error]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!mod || direct) return null;
-  return (
-    <Modal open onClose={onClose}>
-      <div className="flex max-h-[80vh] flex-col p-5">
-        <h2 className="text-lg font-semibold">Choose files to install</h2>
-        <p className="mt-1 mb-4 truncate text-sm text-muted">{mod.name}</p>
-        {!d ? (
-          <div className="flex justify-center py-8">
-            <Spinner />
-          </div>
-        ) : (
-          <FileList
-            mod={d}
-            installed={installed}
-            onInstall={(files) => {
-              installFiles(d, files);
-              onClose();
-            }}
-          />
-        )}
-      </div>
-    </Modal>
-  );
+  }, [mod, q.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
 }

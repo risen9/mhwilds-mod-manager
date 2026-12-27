@@ -180,6 +180,22 @@ export interface DownloadEvent {
   error?: string | null;
   staged?: Staged | null;
   meta?: InstallMeta | null;
+  /** One of several files of a mod: it waits at "choose" until all of them are in. */
+  hold?: boolean;
+  /** Client-only: a free Nexus file whose page opens after the ones before it. */
+  later?: boolean;
+}
+
+export interface BatchItem {
+  stagingId: string;
+  choices: number[];
+  meta: InstallMeta;
+}
+
+export interface BatchReport {
+  results: { stagingId: string; installed: InstalledMod[]; error?: string | null }[];
+  /** The mods are installed, but couldn't be put into the game folder. */
+  applyError?: string | null;
 }
 
 export interface FluffyPreview {
@@ -243,8 +259,9 @@ export const api = {
   stageLocal: (path: string) => invoke<Staged>("stage_local", { path }),
   finalizeInstall: (stagingId: string, choices: number[], meta: InstallMeta) =>
     invoke<InstalledMod[]>("finalize_install", { stagingId, choices, meta }),
+  finalizeBatch: (items: BatchItem[]) => invoke<BatchReport>("finalize_batch", { items }),
   cancelInstall: (stagingId: string) => invoke<void>("cancel_install", { stagingId }),
-  installFromNexus: (link: NxmLink) => invoke<void>("install_from_nexus", { link }),
+  installFromNexus: (link: NxmLink, hold = false) => invoke<void>("install_from_nexus", { link, hold }),
 
   nexusGraphql: <T = unknown>(query: string, variables: Record<string, unknown>) =>
     invoke<T>("nexus_graphql", { query, variables }),

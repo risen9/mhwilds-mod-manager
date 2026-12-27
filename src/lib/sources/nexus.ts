@@ -5,6 +5,28 @@ import type { Category, ModDetail, ModFile, ModProvider, ModSummary, SearchParam
 
 export const DOMAIN = "monsterhunterwilds";
 const GAME_ID = "6993";
+/** Premium downloads running at once; the rest wait their turn. */
+const PARALLEL = 3;
+let running = 0;
+const waiting: (() => Promise<void>)[] = [];
+
+function enqueue(job: () => Promise<void>) {
+  waiting.push(job);
+  const next = () => {
+    if (running >= PARALLEL) return;
+    const j = waiting.shift();
+    if (!j) return;
+    running++;
+    j().finally(() => {
+      running--;
+      next();
+    });
+  };
+  next();
+}
+
+/** The page whose "Slow download" button sends the file to the app. */
+export const nexusFileUrl = (modId: number, fileId: number) => `https://www.nexusmods.com/${DOMAIN}/mods/${modId}?tab=files&file_id=${fileId}&nmm=1`;
 const PER_PAGE = 24;
 
 interface NexusNode {
@@ -171,15 +193,15 @@ export const nexus: ModProvider = {
     };
   },
 
-  async install(mod, file) {
+  async install(mod, file, opts = {}) {
     const settings = await api.getSettings();
     if (settings.nexusUser?.isPremium) {
-      await api.installFromNexus({ game: DOMAIN, modId: mod.id, fileId: file.id });
+      enqueue(() => api.installFromNexus({ game: DOMAIN, modId: mod.id, fileId: file.id }, opts.hold).catch((e) => opts.onError?.(e)));
       return "queued";
     }
     // Free accounts: Nexus only hands out downloads through the website. The
     // "Slow download" button there opens an nxm:// link, which comes back to us.
-    await openUrl(`https://www.nexusmods.com/${DOMAIN}/mods/${mod.id}?tab=files&file_id=${file.id}&nmm=1`);
+    await openUrl(nexusFileUrl(mod.id, file.id));
     return "browser";
   },
 };

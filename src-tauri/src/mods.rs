@@ -186,6 +186,25 @@ pub struct Staged {
     pub scan: ScanResult,
 }
 
+/// The options picked from one downloaded file. Several files of a mod are
+/// installed together, after one round of picking.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchItem {
+    pub staging_id: String,
+    /// Empty: nothing picked from this file, so it is thrown away.
+    pub choices: Vec<usize>,
+    pub meta: InstallMeta,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchResult {
+    pub staging_id: String,
+    pub installed: Vec<InstalledMod>,
+    pub error: Option<String>,
+}
+
 /// A game file that more than one enabled mod ships.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -254,6 +273,37 @@ impl Store {
     /// Install the chosen options of a staged archive. Each option becomes
     /// its own mod; several options from one download share a bundle.
     pub fn finalize(&mut self, g: &GamePaths, staging_id: &str, choices: &[usize], meta: InstallMeta, enable: bool) -> Result<Vec<InstalledMod>> {
+        self.finalize_with(g, staging_id, choices, meta, enable, false, &[])
+    }
+
+    /// Install what was picked from several files of one mod. A file that
+    /// fails keeps its staging folder so it can be tried again; the others
+    /// still go in.
+    pub fn finalize_batch(&mut self, g: &GamePaths, items: Vec<BatchItem>, enable: bool) -> Vec<BatchResult> {
+        let together = items.iter().map(|i| i.choices.len()).sum::<usize>() > 1;
+        let mut added: Vec<String> = vec![];
+        let mut out = vec![];
+        for i in items {
+            if i.choices.is_empty() {
+                self.discard_staging(g, &i.staging_id);
+                continue;
+            }
+            let res = self.finalize_with(g, &i.staging_id, &i.choices, i.meta, enable, together, &added);
+            let (installed, error) = match res {
+                Ok(m) => (m, None),
+                Err(e) => (vec![], Some(format!("{e:#}"))),
+            };
+            added.extend(installed.iter().map(|m| m.id.clone()));
+            out.push(BatchResult { staging_id: i.staging_id, installed, error });
+        }
+        out
+    }
+
+    /// `together`: this is one of several parts installed at once, so it is
+    /// named after its file and grouped under the mod. `keep`: mods that must
+    /// not count as an old copy, because they were picked in the same go.
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_with(&mut self, g: &GamePaths, staging_id: &str, choices: &[usize], meta: InstallMeta, enable: bool, together: bool, keep: &[String]) -> Result<Vec<InstalledMod>> {
         if !is_simple_id(staging_id) {
             bail!("bad staging id");
         }
@@ -275,7 +325,8 @@ impl Store {
                 .mods
                 .iter()
                 .filter(|m| {
-                    m.source.as_ref().is_some_and(|s| s.provider == src.provider && s.mod_id == src.mod_id)
+                    !keep.contains(&m.id)
+                        && m.source.as_ref().is_some_and(|s| s.provider == src.provider && s.mod_id == src.mod_id)
                         && (m.source.as_ref().is_some_and(|s| s.file_id == src.file_id) || m.files.iter().any(|f| dests.contains(&f.path.to_lowercase())))
                 })
                 .map(|m| m.id.clone())
@@ -286,11 +337,19 @@ impl Store {
             }
         }
 
-        let multi = chosen.len() > 1;
+        let multi = chosen.len() > 1 || together;
+        // A file with one option goes by the file's name on the mod page.
+        let file_name = meta.source.as_ref().map(|s| s.file_name.trim().to_string()).filter(|n| together && scan.options.len() == 1 && !n.is_empty());
         let mut added = vec![];
         for opt in chosen {
             let mut m = self.add_option(g, &dir, opt, &meta, multi, false)?;
             m.enabled = enable;
+            if let Some(n) = file_name.as_ref().filter(|_| opt.info.as_ref().is_none_or(|i| i.name.trim().is_empty())) {
+                m.name = n.clone();
+            }
+            if m.name.is_empty() {
+                m.name = meta.name.clone();
+            }
             added.push(m);
         }
         fs::remove_dir_all(&dir).ok();
@@ -968,6 +1027,44 @@ pub mod tests {
         assert_eq!(s.lib.mods.iter().filter(|m| m.enabled).count(), 3);
         let s2 = Store::load(root.join("library.json"));
         assert_eq!(s2.lib.mods.len(), 3);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn installs_parts_of_several_files_together() {
+        let (root, g) = fake_game();
+        let mut s = Store::load(root.join("library.json"));
+        let part = |file_id: i64, file_name: &str, files: &[(&str, &str)], choices: &[usize]| {
+            let z = root.join(format!("{file_id}.zip"));
+            make_zip(&z, files);
+            BatchItem {
+                staging_id: stage(&g, &z).unwrap().staging_id,
+                choices: choices.to_vec(),
+                meta: InstallMeta {
+                    name: "Armor".into(),
+                    source: Some(ModSource { provider: "nexus".into(), mod_id: 7, file_id, file_name: file_name.into(), ..Default::default() }),
+                    ..Default::default()
+                },
+            }
+        };
+        // Red and Blue ship the same game file; picking both must keep both.
+        let batch = vec![
+            part(1, "Red", &[("natives/STM/x.tex", "red")], &[0]),
+            part(2, "Blue", &[("natives/STM/x.tex", "blue")], &[0]),
+            part(3, "Extras", &[("Hat/natives/STM/h.tex", "h"), ("Cape/natives/STM/c.tex", "c")], &[1]),
+            part(4, "Unwanted", &[("natives/STM/u.tex", "u")], &[]),
+            BatchItem { staging_id: uuid::Uuid::new_v4().to_string(), choices: vec![0], meta: InstallMeta::default() },
+        ];
+        let res = s.finalize_batch(&g, batch, true);
+        assert_eq!(res.iter().map(|r| r.error.is_some()).collect::<Vec<_>>(), vec![false, false, false, true]);
+        let got: Vec<(&str, &str)> = s.lib.mods.iter().map(|m| (m.name.as_str(), m.bundle.as_str())).collect();
+        assert_eq!(got, vec![("Red", "Armor"), ("Blue", "Armor"), ("Hat", "Armor")]);
+        assert_eq!(fs::read_dir(g.staging()).unwrap().count(), 0);
+
+        // Installing one of the files again still replaces its old copy.
+        let again = vec![part(2, "Blue", &[("natives/STM/y.tex", "blue2")], &[0])];
+        assert!(s.finalize_batch(&g, again, true)[0].error.is_none());
+        assert_eq!(s.lib.mods.len(), 3);
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
 

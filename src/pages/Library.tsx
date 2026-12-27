@@ -29,7 +29,7 @@ import {
 import type React from "react";
 import { useMemo, useState } from "react";
 import { Badge, Button, Empty, Modal, PageHeader, Toggle } from "../components/ui";
-import type { ApplyReport, DownloadEvent, Folder, InstalledMod, LibraryView, Settings } from "../lib/api";
+import type { ApplyReport, Folder, InstalledMod, LibraryView, Settings } from "../lib/api";
 import { api, applySummary, formatBytes, modImage, modKinds } from "../lib/api";
 import { encodeProfile, importProfile, installFiles, installLocalFile, modPageUrl } from "../lib/install";
 import type { ModDetail, ModFile } from "../lib/sources";
@@ -60,7 +60,7 @@ const exclusiveKey = (m: InstalledMod) => {
 
 const groupKey = (m: InstalledMod) => (m.bundle ? `b:${m.bundle.toLowerCase()}` : m.source?.modId ? `n:${m.source.modId}` : m.id);
 
-export function LibraryPage({ view, settings, onChoose }: { view?: LibraryView; settings?: Settings; onChoose: (d: DownloadEvent) => void }) {
+export function LibraryPage({ view, settings }: { view?: LibraryView; settings?: Settings }) {
   const qc = useQueryClient();
   const { toast, setPage } = useUi();
   const [filter, setFilter] = useState("");
@@ -162,7 +162,7 @@ export function LibraryPage({ view, settings, onChoose }: { view?: LibraryView; 
 
   const installFromFile = async () => {
     const paths = await openDialog({ multiple: true, filters: [{ name: "Mod archives or paks", extensions: ["zip", "7z", "rar", "pak"] }] });
-    for (const p of paths ?? []) await installLocalFile(p, onChoose);
+    for (const p of paths ?? []) await installLocalFile(p);
     refresh();
   };
 

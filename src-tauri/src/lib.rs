@@ -399,6 +399,30 @@ fn finalize_install(state: State<AppState>, staging_id: String, choices: Vec<usi
     Ok(added)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchReport {
+    results: Vec<mods::BatchResult>,
+    apply_error: Option<String>,
+}
+
+/// Install the options picked across several downloaded files of a mod.
+#[tauri::command]
+fn finalize_batch(state: State<AppState>, items: Vec<mods::BatchItem>) -> CmdResult<BatchReport> {
+    let enable = state.settings.lock().unwrap().auto_enable;
+    let mut out = vec![];
+    let applied = edit(&state, |st, g| {
+        out = st.finalize_batch(g, items, enable);
+        Ok(())
+    });
+    match applied {
+        // The mods are in the library even if they couldn't go into the game yet.
+        Err(e) if !out.is_empty() => Ok(BatchReport { results: out, apply_error: Some(e) }),
+        Err(e) => Err(e),
+        Ok(_) => Ok(BatchReport { results: out, apply_error: None }),
+    }
+}
+
 #[tauri::command]
 fn cancel_install(state: State<AppState>, staging_id: String) -> CmdResult<()> {
     let g = state.game()?;
@@ -424,6 +448,9 @@ struct DownloadEvent {
     error: Option<String>,
     staged: Option<Staged>,
     meta: Option<InstallMeta>,
+    /// One of several files of a mod: wait at `choose` until the user has
+    /// picked what to install from all of them.
+    hold: bool,
 }
 
 impl DownloadEvent {
@@ -442,6 +469,7 @@ impl DownloadEvent {
             error: None,
             staged: None,
             meta: None,
+            hold: false,
         }
     }
 }
@@ -459,8 +487,9 @@ fn http() -> reqwest::Client {
 /// Download a Nexus file (Premium: API key alone; free: nxm:// key+expires)
 /// and install it. Progress goes out as `download` events.
 #[tauri::command]
-async fn install_from_nexus(app: AppHandle, link: NxmLink) -> CmdResult<()> {
+async fn install_from_nexus(app: AppHandle, link: NxmLink, hold: Option<bool>) -> CmdResult<()> {
     let mut ev = DownloadEvent::new("nexus", link.mod_id, link.file_id, format!("Nexus mod {}", link.mod_id), None);
+    ev.hold = hold.unwrap_or(false);
     app.emit("download", &ev).ok();
     let res: anyhow::Result<()> = async {
         if !link.game.is_empty() && link.game != nexus::GAME_DOMAIN {
@@ -540,7 +569,7 @@ async fn download_and_install(app: &AppHandle, ev: &mut DownloadEvent, url: &str
     let staged = tauri::async_runtime::spawn_blocking(move || mods::stage(&g2, &dest2)).await??;
     std::fs::remove_dir_all(&dl_dir).ok();
 
-    if staged.scan.options.len() == 1 {
+    if staged.scan.options.len() == 1 && !ev.hold {
         let enable = state.settings.lock().unwrap().auto_enable;
         edit(&state, |st, g| st.finalize(g, &staged.staging_id, &[0], meta, enable).map(|_| ())).map_err(anyhow::Error::msg)?;
         ev.status = "installed".into();
@@ -640,6 +669,11 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let settings: Settings = std::fs::read_to_string(data_dir.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let store = Store::load(data_dir.join("library.json"));
+            // Files waiting for a choice don't survive a restart, so what's
+            // left in the staging folder is no use to anyone.
+            if let Some(g) = settings.game_path.as_ref().map(GamePaths::new).filter(|g| g.is_valid()) {
+                std::fs::remove_dir_all(g.staging()).ok();
+            }
             app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]) });
 
             if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -679,6 +713,7 @@ pub fn run() {
             fix_ref_settings,
             stage_local,
             finalize_install,
+            finalize_batch,
             cancel_install,
             install_from_nexus,
             nexus_graphql,
