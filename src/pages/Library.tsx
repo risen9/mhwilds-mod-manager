@@ -23,11 +23,13 @@ import {
   PowerOff,
   RefreshCw,
   Share2,
+  Shirt,
   Trash2,
   Upload,
 } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
+import { ArmorModal } from "../components/ArmorModal";
 import { Badge, Button, Empty, Modal, PageHeader, Toggle } from "../components/ui";
 import type { ApplyReport, Folder, InstalledMod, LibraryView, Settings } from "../lib/api";
 import { api, applySummary, formatBytes, modImage, modKinds } from "../lib/api";
@@ -74,6 +76,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const [share, setShare] = useState<null | { code: string; skipped: number }>(null);
   const [importing, setImporting] = useState<null | { code: string; busy: boolean }>(null);
   const [profileDialog, setProfileDialog] = useState<null | { mode: "new" | "rename"; name: string; copy: boolean }>(null);
+  const [changing, setChanging] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<null | { id: string; name: string; bundle: string }>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dragId, setDragId] = useState<string | null>(null);
@@ -300,6 +303,12 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     );
   };
 
+  /** The outfit "Change armor" works on: the mod itself, or a bundle's main file (the one that's on, if it was changed before). */
+  const armorMod = (m: InstalledMod, group?: Group) => {
+    const can = (group ? group.mods : [m]).filter((x) => view?.armor[x.id]);
+    return can.find((x) => x.enabled) ?? can[0];
+  };
+
   const modMenu = (m: InstalledMod, group?: Group) => (
     <div className="relative">
       <Button variant="ghost" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label="More">
@@ -318,6 +327,11 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
                   Rename or regroup
                 </MenuItem>
               </>
+            )}
+            {armorMod(m, group) && (
+              <MenuItem icon={<Shirt size={14} />} onClick={() => setChanging(armorMod(m, group)!.id)}>
+                Change armor…
+              </MenuItem>
             )}
             {m.source?.modId ? (
               <>
@@ -686,8 +700,23 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           </Empty>
         )}
 
-        {lib && lib.mods.length > 0 && <div className="overflow-hidden rounded-lg border border-line">{mode === "bundles" ? bundleView : orderView}</div>}
+        {lib && lib.mods.length > 0 && <div className={clsx("rounded-lg border border-line", !menu && "overflow-hidden")}>{mode === "bundles" ? bundleView : orderView}</div>}
       </div>
+
+      {changing && byId.has(changing) && view && (
+        <ArmorModal
+          key={changing}
+          mod={byId.get(changing)!}
+          armor={view.armor[changing] ?? ""}
+          settings={settings}
+          onClose={() => setChanging(null)}
+          onChanged={() => {
+            refresh();
+            qc.invalidateQueries({ queryKey: ["settings"] });
+            qc.invalidateQueries({ queryKey: ["status"] });
+          }}
+        />
+      )}
 
       <Modal open={!!renaming} onClose={() => setRenaming(null)}>
         {renaming && (

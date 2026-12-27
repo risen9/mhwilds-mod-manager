@@ -75,9 +75,17 @@ pub struct InstalledMod {
     /// Set for the REFramework install the app manages itself.
     #[serde(default)]
     pub reframework: bool,
+    /// A copy made with Mangie's armor tool: the mod it was first made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_from: Option<String>,
 }
 
 impl InstalledMod {
+    /// Shared by an outfit part and all its copies for other armor.
+    pub fn origin(&self) -> &str {
+        self.changed_from.as_deref().unwrap_or(&self.id)
+    }
+
     /// What the mod puts in the game: two mods with the same key are copies.
     pub fn content_key(&self) -> String {
         content_key(self.files.iter().map(|f| (f.path.as_str(), f.pak)), self.size)
@@ -413,10 +421,11 @@ impl Store {
             size,
             installed_at: Utc::now(),
             reframework,
+            changed_from: None,
         })
     }
 
-    fn mark_in_profile(&mut self, id: &str, enable: bool) {
+    pub fn mark_in_profile(&mut self, id: &str, enable: bool) {
         let active = self.lib.active_profile.clone();
         if let Some(p) = self.lib.profiles.iter_mut().find(|p| p.id == active) {
             p.enabled.retain(|x| x != id);
@@ -430,7 +439,22 @@ impl Store {
 
     pub fn set_enabled(&mut self, ids: &[String], enable: bool) -> Result<()> {
         let mut picked: HashSet<String> = HashSet::new();
-        for id in ids {
+        // Turning on a whole bundle: of a part and its copies for other
+        // armor, keep the one that's on, else the newest.
+        let skip: HashSet<String> = if enable && ids.len() > 1 {
+            let mut best: HashMap<&str, &InstalledMod> = HashMap::new();
+            let mods: Vec<&InstalledMod> = self.lib.mods.iter().filter(|m| ids.contains(&m.id)).collect();
+            for m in &mods {
+                let b = best.entry(m.origin()).or_insert(m);
+                if (m.enabled, m.installed_at) > (b.enabled, b.installed_at) {
+                    *b = m;
+                }
+            }
+            mods.iter().filter(|m| !m.enabled && best[m.origin()].id != m.id).map(|m| m.id.clone()).collect()
+        } else {
+            HashSet::new()
+        };
+        for id in ids.iter().filter(|id| !skip.contains(*id)) {
             let i = self.find(id)?;
             let excl = exclusive_key(&self.lib.mods[i]);
             if enable && let Some(k) = &excl {

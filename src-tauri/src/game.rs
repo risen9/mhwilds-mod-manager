@@ -52,6 +52,10 @@ impl GamePaths {
     pub fn staging(&self) -> PathBuf {
         self.app_dir().join("staging")
     }
+    /// Copies of outfits handed to Mangie's armor tool.
+    pub fn armor(&self) -> PathBuf {
+        self.app_dir().join("armor")
+    }
     /// Files that were in the game folder before a mod replaced them.
     pub fn backup(&self) -> PathBuf {
         self.app_dir().join("backup")

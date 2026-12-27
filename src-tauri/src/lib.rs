@@ -1,4 +1,5 @@
 mod archive;
+mod armor;
 mod fluffy;
 mod game;
 mod mods;
@@ -46,6 +47,9 @@ pub struct Settings {
     /// REFramework build to install: "nightly" or "stable".
     #[serde(default = "nightly")]
     pub ref_channel: String,
+    /// The user's own copy of Mangie's Armor Replacement Editor.
+    #[serde(default)]
+    pub armor_tool_path: Option<String>,
 }
 fn yes() -> bool {
     true
@@ -67,6 +71,8 @@ struct AppState {
     /// nxm links seen recently. Windows reports one click twice (through
     /// single-instance and through deep-link), so repeats are dropped.
     recent_nxm: Mutex<Vec<(String, std::time::Instant)>>,
+    /// The outfit that's open in Mangie's armor tool.
+    armor: Mutex<Option<armor::Session>>,
 }
 
 impl AppState {
@@ -87,6 +93,12 @@ impl AppState {
     }
     fn api_key(&self) -> String {
         self.settings.lock().unwrap().nexus_api_key.clone()
+    }
+    fn armor_tool(&self) -> Option<PathBuf> {
+        self.settings.lock().unwrap().armor_tool_path.clone().map(PathBuf::from)
+    }
+    fn armor_names(&self) -> armor::Names {
+        self.armor_tool().map(|p| armor::read_names(&p)).unwrap_or_default()
     }
     fn auto_apply(&self) -> bool {
         self.settings.lock().unwrap().auto_apply
@@ -188,6 +200,8 @@ struct LibraryView {
     pending: mods::Pending,
     conflicts: Vec<mods::Conflict>,
     unmanaged: Vec<String>,
+    /// Mods Mangie's armor tool can change: id -> armor it replaces now.
+    armor: std::collections::BTreeMap<String, String>,
     /// The game's Steam build changed since mods were last applied.
     game_updated: bool,
 }
@@ -205,6 +219,7 @@ fn get_library(state: State<AppState>) -> LibraryView {
         library_dir: g.as_ref().map(|g| g.library().to_string_lossy().to_string()),
         pending: st.pending(),
         conflicts: st.conflicts(),
+        armor: armor::changeable(&st.lib.mods, &state.armor_names()),
         unmanaged: g.as_ref().map(|g| st.unmanaged(g)).unwrap_or_default(),
         game_updated: matches!((&st.lib.last_build_id, &build), (Some(a), Some(b)) if a != b) && !st.lib.deployed.is_empty(),
     }
@@ -333,6 +348,80 @@ async fn fluffy_import(app: AppHandle, path: String) -> CmdResult<fluffy::Import
     .map_err(err);
     app.emit("library-changed", ()).ok();
     res
+}
+
+// ---------------- Mangie's armor tool ----------------
+
+/// Remember where the user's copy of the tool is; `None` forgets it.
+#[tauri::command]
+fn set_armor_tool(state: State<AppState>, path: Option<String>) -> CmdResult<()> {
+    if let Some(p) = &path {
+        armor::check_tool(Path::new(p)).map_err(err)?;
+    }
+    let mut s = state.settings.lock().unwrap();
+    s.armor_tool_path = path;
+    state.save_settings(&s)
+}
+
+/// Copy an outfit to where the tool can change it.
+#[tauri::command]
+async fn armor_prepare(app: AppHandle, id: String) -> CmdResult<armor::Prepared> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let g = state.game()?;
+        let tool = state.armor_tool().ok_or("Set up Mangie's armor tool in Settings first.")?;
+        armor::check_tool(&tool).map_err(err)?;
+        armor_cancel(app.state());
+        let names = state.armor_names();
+        let (session, info) = armor::Session::prepare(&state.store.lock().unwrap(), &g, &id, &names).map_err(err)?;
+        *state.armor.lock().unwrap() = Some(session);
+        Ok(info)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Open the tool. Returns when the user closes it.
+#[tauri::command]
+async fn armor_run(app: AppHandle) -> CmdResult<()> {
+    let tool = app.state::<AppState>().armor_tool().ok_or("Set up Mangie's armor tool in Settings first.")?;
+    tauri::async_runtime::spawn_blocking(move || armor::run_tool(&tool)).await.map_err(err)?.map_err(|e| format!("{e:#}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArmorReport {
+    changed: armor::Changed,
+    /// The copy is installed, but couldn't be put into the game folder.
+    apply_error: Option<String>,
+}
+
+/// Install what the tool changed. `None` if it hasn't changed anything.
+#[tauri::command]
+async fn armor_finish(app: AppHandle) -> CmdResult<Option<ArmorReport>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut session = state.armor.lock().unwrap();
+        let Some(s) = session.as_ref() else { return Ok(None) };
+        let names = state.armor_names();
+        let mut out = None;
+        let applied = edit(&state, |st, g| {
+            out = s.finish(st, g, &names)?;
+            Ok(())
+        });
+        let Some(changed) = out else { return applied.map(|_| None) };
+        *session = None;
+        Ok(Some(ArmorReport { changed, apply_error: applied.err() }))
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn armor_cancel(state: State<AppState>) {
+    if let Some(s) = state.armor.lock().unwrap().take() {
+        s.discard();
+    }
 }
 
 // ---------------- REFramework ----------------
@@ -673,8 +762,9 @@ pub fn run() {
             // left in the staging folder is no use to anyone.
             if let Some(g) = settings.game_path.as_ref().map(GamePaths::new).filter(|g| g.is_valid()) {
                 std::fs::remove_dir_all(g.staging()).ok();
+                std::fs::remove_dir_all(g.armor()).ok();
             }
-            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]) });
+            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]), armor: Mutex::new(None) });
 
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 queue_links(app.handle(), urls.into_iter().map(|u| u.to_string()).collect());
@@ -708,6 +798,11 @@ pub fn run() {
             delete_profile,
             fluffy_preview,
             fluffy_import,
+            set_armor_tool,
+            armor_prepare,
+            armor_run,
+            armor_finish,
+            armor_cancel,
             ref_latest,
             install_reframework,
             fix_ref_settings,

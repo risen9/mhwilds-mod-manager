@@ -21,6 +21,7 @@ Install mods with one click, keep outfits and their parts together, set the load
 - **Understands every Wilds mod format.** Pak mods, loose `natives\STM` files, REFramework Lua scripts and plugins, Fluffy-style `modinfo.ini` folders and nested archives (`.zip`, `.7z`, `.rar`) all install the same way. Readmes and preview images are kept out of the game folder.
 - **Drag and drop.** Drop an archive or `.pak` anywhere on the window to install it.
 - **Bundles and load order.** My Mods groups parts of the same mod together with their preview images. Switch to **Load order** to drag mods up and down. Mods lower in the list win when two of them change the same file, and every pak is renumbered for you (`x0000`, `x0001`, …), so there are never gaps to fix.
+- **Change armor on Mangie's outfits.** Got Mangie's Armor Replacement Editor from [their Patreon](https://www.patreon.com/mangiew)? Point the app at your copy, then use **Change armor…** in an outfit's menu. The app hands the outfit to the tool and installs the result next to the original. The tool itself isn't included.
 - **Conflict badges.** Mods that replace each other's files are marked **Overrides** or **Overridden**, and the Health page lists every clashing file and which mod wins.
 - **Stage, then Apply.** Switching mods on and off is instant and nothing touches the game folder until you press **Apply** or launch the game. Prefer the old way? Turn on **Apply changes right away** in Settings.
 - **Never loses your files.** The app records every file it deploys. Game files it has to replace are backed up and put back when the mod is removed, and files it didn't put there are never deleted.
@@ -107,6 +108,7 @@ src-tauri/src/           Rust backend (Tauri 2)
   archive.rs             zip/7z/rar extraction, finding mod roots and options, modinfo.ini
   mods.rs                library, load order, deploy manifest, profiles (unit-tested)
   fluffy.rs              Fluffy Mod Manager import (unit-tested)
+  armor.rs               hands outfits to the user's copy of Mangie's armor tool (unit-tested)
   reframework.rs         REFramework downloads from GitHub releases
   nexus.rs               Nexus Mods API client
   lib.rs                 commands, downloads, nxm:// links
@@ -124,6 +126,7 @@ Bug reports and pull requests are welcome. Please open an [issue](https://github
 
 - Built on the same base as [Rivals Mod Manager](https://github.com/risen9/rivals-mod-manager-risen).
 - Mod loading by [REFramework](https://github.com/praydog/REFramework) by praydog. The `modinfo.ini` format and the `pak_mods` naming follow [Fluffy Mod Manager](https://www.fluffyquack.com/) so existing mods work unchanged. No code was copied from it.
+- Changing the armor an outfit replaces is done by Mangie's Modding Armor Replacement Editor, made by [Mangie](https://www.patreon.com/mangiew). It isn't bundled, and no code or data from it is in this repository.
 - Mod data comes from the [Nexus Mods](https://www.nexusmods.com/games/monsterhunterwilds) API. Thanks to the mod authors who make everything here possible.
 
 ---
