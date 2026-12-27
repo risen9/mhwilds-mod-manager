@@ -18,6 +18,10 @@ interface UiState {
   upsertDownload: (d: DownloadEvent) => void;
   removeDownload: (id: string) => void;
   clearFinished: () => void;
+  /** Downloads waiting for the user to pick what to install, one window each. */
+  choices: DownloadEvent[][];
+  askChoice: (ds: DownloadEvent[]) => void;
+  closeChoice: () => void;
   toasts: Toast[];
   toast: (text: string, kind?: Toast["kind"]) => void;
   dismissToast: (id: number) => void;
@@ -51,6 +55,16 @@ export const useUi = create<UiState>((set) => ({
     set((s) => ({
       downloads: Object.fromEntries(Object.entries(s.downloads).filter(([, d]) => !["installed", "error", "browser"].includes(d.status))),
     })),
+  choices: [],
+  askChoice: (ds) =>
+    set((s) => {
+      // A newer question about the same files replaces the older one in place.
+      const same = (c: DownloadEvent[]) => c.some((x) => ds.some((d) => d.id === x.id));
+      const at = s.choices.findIndex(same);
+      if (at < 0) return { choices: [...s.choices, ds] };
+      return { choices: s.choices.flatMap((c, i) => (i === at ? [ds] : same(c) ? [] : [c])) };
+    }),
+  closeChoice: () => set((s) => ({ choices: s.choices.slice(1) })),
   toasts: [],
   toast: (text, kind = "info") => {
     const id = ++toastId;

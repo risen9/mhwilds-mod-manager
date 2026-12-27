@@ -285,7 +285,7 @@ export function StorePage({ settings, library }: { settings?: Settings; library?
           </div>
         )}
       </div>
-      <QuickInstall mod={quick} installed={installed.files} onClose={() => setQuick(null)} />
+      <QuickInstall mod={quick} onClose={() => setQuick(null)} />
       <ModDetails mod={open} onClose={() => setOpen(null)} installedFileIds={installed.files} blurAdult={settings?.blurAdult !== false} />
     </div>
   );

@@ -4,7 +4,7 @@ import { Download, ExternalLink, Heart, Star } from "lucide-react";
 import type { MouseEvent } from "react";
 import { useState } from "react";
 import { formatCount, timeAgo } from "../lib/api";
-import { installFiles } from "../lib/install";
+import { downloadMod, installFiles } from "../lib/install";
 import { favKey, usePrefs } from "../lib/prefs";
 import { providers } from "../lib/sources";
 import type { ModFile, ModSummary } from "../lib/sources";
@@ -36,8 +36,9 @@ export function ModDetails({
   if (!mod || !provider) return null;
   const d = q.data;
 
-  const install = async (files: ModFile[]) => {
-    const r = await installFiles(d!, files);
+  /** Everything current, or one old version. */
+  const install = async (old?: ModFile) => {
+    const r = old ? await installFiles(d!, [old]) : await downloadMod(d!);
     if (r.queued && !r.browser) {
       setPage("downloads");
       onClose();

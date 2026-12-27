@@ -1,9 +1,11 @@
 // Shared install flows used by the store cards, mod details, My Mods,
 // share codes and the Downloads page.
-import { api } from "./api";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, formatBytes } from "./api";
 import type { DownloadEvent, InstallMeta, InstalledMod, ProviderId } from "./api";
 import type { ModDetail, ModFile } from "./sources";
 import { providers } from "./sources";
+import { nexusFileUrl } from "./sources/nexus";
 import { errText, useUi } from "./store";
 
 const fileKey = (p: string, modId: number, fileId: number) => `${p}:${modId}:${fileId}`;
@@ -12,53 +14,131 @@ export const browserEntryId = (modId: number, fileId: number) => `browser:${modI
 /** Updates: once the new file is installed, the old copy is removed. */
 const replaceAfter = new Map<string, string>();
 
-/** Install one or more files of a mod. Free Nexus accounts get the site
- * opened per file and a "waiting for your click" entry in Downloads. */
-export async function installFiles(mod: ModDetail, files: ModFile[], opts: { replaces?: string } = {}) {
+const errored = (d: DownloadEvent, e: unknown): DownloadEvent => ({ ...d, status: "error", error: errText(e) });
+
+/** Download files of a mod. Free Nexus accounts get the site opened and a
+ * "waiting for your click" entry in Downloads. With `hold`, the files wait
+ * until all are in, and the user then picks components across them; their
+ * Nexus pages open one after another. */
+export async function installFiles(mod: ModDetail, files: ModFile[], opts: { replaces?: string; hold?: boolean } = {}) {
   const { toast, upsertDownload } = useUi.getState();
   let browser = 0;
   let queued = 0;
+  const entry = (f: ModFile): DownloadEvent => ({
+    id: browserEntryId(mod.id, f.id),
+    provider: mod.source,
+    modId: mod.id,
+    fileId: f.id,
+    name: mod.name,
+    fileName: f.name,
+    thumbnailUrl: mod.thumbnail ?? null,
+    status: "queued",
+    received: 0,
+    total: 0,
+    hold: opts.hold,
+  });
+  // List every file up front, so nobody mistakes the first few for all of them.
+  files.forEach((f) => upsertDownload(entry(f)));
   for (const f of files) {
+    if (opts.replaces) replaceAfter.set(fileKey(mod.source, mod.id, f.id), opts.replaces);
+    if (opts.hold && browser) {
+      upsertDownload({ ...entry(f), status: "browser", later: true });
+      browser++;
+      continue;
+    }
+    const failed = (e: unknown) => {
+      upsertDownload(errored(entry(f), e));
+      toast(errText(e), "error");
+      if (opts.hold) chooseWhenReady(mod.id);
+    };
     try {
-      if (opts.replaces) replaceAfter.set(fileKey(mod.source, mod.id, f.id), opts.replaces);
-      const r = await providers[mod.source].install(mod, f);
-      if (r === "browser") {
+      if ((await providers[mod.source].install(mod, f, { hold: opts.hold, onError: failed })) === "browser") {
         browser++;
-        upsertDownload({
-          id: browserEntryId(mod.id, f.id),
-          provider: mod.source,
-          modId: mod.id,
-          fileId: f.id,
-          name: mod.name,
-          fileName: f.name,
-          thumbnailUrl: mod.thumbnail ?? null,
-          status: "browser",
-          received: 0,
-          total: 0,
-        });
+        upsertDownload({ ...entry(f), status: "browser" });
       } else queued++;
     } catch (e) {
-      toast(errText(e), "error");
+      failed(e);
     }
   }
   if (browser)
     toast(
-      browser > 1
-        ? `Nexus opened ${browser} pages in your browser. Click “Slow download” on each and the app installs them by itself.`
-        : "Nexus opened in your browser. Click “Slow download” there and the app installs it by itself.",
+      browser > 1 && opts.hold
+        ? `Nexus opened in your browser. Click “Slow download” there. The page for the next file opens by itself (${browser} files).`
+        : browser > 1
+          ? `Nexus opened ${browser} pages in your browser. Click “Slow download” on each and the app installs them by itself.`
+          : "Nexus opened in your browser. Click “Slow download” there and the app installs it by itself.",
       "info",
     );
-  if (queued) toast(queued > 1 ? `Downloading ${queued} files…` : `Downloading ${mod.name}…`, "info");
+  if (queued) {
+    const size = formatBytes(files.reduce((n, f) => n + f.size, 0));
+    toast(queued > 1 ? `Downloading ${queued} files of ${mod.name} (${size})…` : `Downloading ${mod.name}…`, "info");
+  }
   return { browser, queued };
+}
+
+/** What the picker needs to know about a file beyond its download. */
+const fileInfo = new Map<string, { order: number; description: string }>();
+export const infoFor = (d: DownloadEvent) => fileInfo.get(fileKey(d.provider, d.modId, d.fileId));
+
+const heldOf = (modId: number) => Object.values(useUi.getState().downloads).filter((d) => d.hold && d.modId === modId);
+const active = (d: DownloadEvent) => ["browser", "queued", "downloading", "extracting"].includes(d.status);
+
+/** The Download button: get every current file of a mod. A single file
+ * installs right away; several are picked from once they're all in. */
+export async function downloadMod(mod: ModDetail) {
+  const { toast, removeDownload } = useUi.getState();
+  const files = mod.files.filter((f) => !f.archived);
+  if (!files.length) {
+    toast(`${mod.name} has no files to download.`, "error");
+    return { browser: 0, queued: 0 };
+  }
+  if (files.length === 1) return installFiles(mod, files);
+  files.forEach((f, order) => fileInfo.set(fileKey(mod.source, mod.id, f.id), { order, description: f.description.replace(/<[^>]+>/g, " ").trim() }));
+  const held = heldOf(mod.id);
+  held.filter((d) => d.status === "installed" || d.status === "error").forEach((d) => removeDownload(d.id));
+  // Files already here or on their way aren't fetched twice.
+  const have = new Set(held.filter((d) => d.status === "choose" || active(d)).map((d) => d.fileId));
+  const missing = files.filter((f) => !have.has(f.id));
+  if (missing.length) return installFiles(mod, missing, { hold: true });
+  if (held.some(active)) toast(`${mod.name} is already downloading.`, "info");
+  else chooseNow(mod.id);
+  return { browser: 0, queued: 0 };
+}
+
+/** Pick from the files of a mod that have arrived so far. */
+export function chooseNow(modId: number) {
+  const order = (d: DownloadEvent) => infoFor(d)?.order ?? 0;
+  const ready = heldOf(modId)
+    .filter((d) => d.status === "choose" && d.staged)
+    .sort((a, b) => order(a) - order(b));
+  if (ready.length) useUi.getState().askChoice(ready);
+}
+
+function chooseWhenReady(modId: number) {
+  if (!heldOf(modId).some(active)) chooseNow(modId);
+}
+
+/** Free accounts: open the Nexus page of the next file in line. */
+function openNextPage(modId: number) {
+  const next = heldOf(modId)
+    .filter((d) => d.status === "browser" && d.later)
+    .sort((a, b) => (infoFor(a)?.order ?? 0) - (infoFor(b)?.order ?? 0))[0];
+  if (!next) return;
+  useUi.getState().upsertDownload({ ...next, later: false });
+  openUrl(nexusFileUrl(next.modId, next.fileId)).catch((e) => useUi.getState().toast(errText(e), "error"));
 }
 
 /** Call whenever a download event arrives from the backend. */
 export function onDownloadEvent(d: DownloadEvent) {
   const ui = useUi.getState();
-  // The real download replaces the "waiting for your click" entry.
-  if (d.provider === "nexus") ui.removeDownload(browserEntryId(d.modId, d.fileId));
+  // The real download replaces the entry that stood in for it.
+  const placeholder = ui.downloads[browserEntryId(d.modId, d.fileId)];
+  if (placeholder) ui.removeDownload(placeholder.id);
   ui.upsertDownload(d);
+  if (d.hold && placeholder?.status === "browser") openNextPage(d.modId);
   if (d.status === "installed") afterInstalled(d);
+  if (d.status === "choose" && !d.hold) ui.askChoice([d]);
+  if (d.hold && (d.status === "choose" || d.status === "error")) chooseWhenReady(d.modId);
 }
 
 export function afterInstalled(d: Pick<DownloadEvent, "provider" | "modId" | "fileId">) {
@@ -78,15 +158,15 @@ export async function retryDownload(d: DownloadEvent) {
     const file = mod.files.find((f) => f.id === d.fileId);
     if (!file) throw new Error("That file is no longer on the mod's page.");
     removeDownload(d.id);
-    await installFiles(mod, [file]);
+    await installFiles(mod, [file], { hold: d.hold });
   } catch (e) {
     toast(errText(e), "error");
   }
 }
 
 /** Install an archive or pak from disk (button or drag and drop). */
-export async function installLocalFile(path: string, onChoose: (d: DownloadEvent) => void) {
-  const { toast } = useUi.getState();
+export async function installLocalFile(path: string) {
+  const { toast, askChoice } = useUi.getState();
   const name = path.split(/[\\/]/).pop()!.replace(/\.(zip|7z|rar|pak)$/i, "");
   try {
     const staged = await api.stageLocal(path);
@@ -95,7 +175,7 @@ export async function installLocalFile(path: string, onChoose: (d: DownloadEvent
       const added = await api.finalizeInstall(staged.stagingId, [0], meta);
       toast(`Installed ${added[0]?.name ?? name}`, "ok");
     } else {
-      onChoose({ id: staged.stagingId, provider: "nexus", modId: 0, fileId: 0, name, status: "choose", received: 0, total: 0, staged, meta });
+      askChoice([{ id: staged.stagingId, provider: "nexus", modId: 0, fileId: 0, name, status: "choose", received: 0, total: 0, staged, meta }]);
     }
   } catch (e) {
     toast(`${name}: ${errText(e)}`, "error");

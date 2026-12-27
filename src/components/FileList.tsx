@@ -1,20 +1,11 @@
 import { Archive, Download } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { formatBytes, timeAgo } from "../lib/api";
 import type { ModDetail, ModFile } from "../lib/sources";
 import { Badge, Button } from "./ui";
 
-/** Default pick: the main file, else the newest current file. */
-function defaultPick(files: ModFile[]): number[] {
-  const current = files.filter((f) => !f.archived);
-  const main = current.filter((f) => f.primary);
-  if (main.length) return main.map((f) => f.id);
-  const newest = [...current].sort((a, b) => b.uploadedAt - a.uploadedAt)[0];
-  return newest ? [newest.id] : [];
-}
-
-/** A mod's files with checkboxes, so several components or variants can be
- * installed at once. Used on store cards and in mod details. */
+/** A mod's files, with one button that downloads all the current ones (the
+ * components are picked at install). Old versions download one at a time. */
 export function FileList({
   mod,
   installed,
@@ -24,16 +15,15 @@ export function FileList({
   mod: ModDetail;
   /** "provider:modId:fileId" keys of installed files. */
   installed: Set<string>;
-  onInstall: (files: ModFile[]) => void;
+  /** Download everything current, or just the given old version. */
+  onInstall: (old?: ModFile) => void;
   busy?: boolean;
 }) {
   const [showOld, setShowOld] = useState(false);
-  const [picked, setPicked] = useState<number[]>(() => defaultPick(mod.files));
-  useEffect(() => setPicked(defaultPick(mod.files)), [mod]);
-  const files = mod.files.filter((f) => showOld || !f.archived || picked.includes(f.id));
-  const old = mod.files.filter((f) => f.archived).length;
-  const toggle = (id: number, on: boolean) => setPicked(on ? [...picked, id] : picked.filter((x) => x !== id));
-  const chosen = mod.files.filter((f) => picked.includes(f.id));
+  const current = mod.files.filter((f) => !f.archived);
+  const files = showOld ? mod.files : current;
+  const old = mod.files.length - current.length;
+  const allInstalled = current.length > 0 && current.every((f) => installed.has(`${mod.source}:${mod.id}:${f.id}`));
 
   if (!mod.files.length) return <div className="text-sm text-muted">No downloadable files.</div>;
   return (
@@ -42,8 +32,7 @@ export function FileList({
         {files.map((f) => {
           const have = installed.has(`${mod.source}:${mod.id}:${f.id}`);
           return (
-            <label key={f.id} className="flex cursor-pointer gap-3 rounded-md border border-line bg-panel-2 p-3 hover:border-muted">
-              <input type="checkbox" className="mt-0.5 accent-[var(--color-accent)]" checked={picked.includes(f.id)} onChange={(e) => toggle(f.id, e.target.checked)} />
+            <div key={f.id} className="flex gap-3 rounded-md border border-line bg-panel-2 p-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1 text-sm leading-snug font-medium break-words">{f.name}</div>
@@ -61,7 +50,12 @@ export function FileList({
                 </div>
                 {f.description && <div className="mt-1 line-clamp-3 text-xs text-muted">{f.description.replace(/<[^>]+>/g, " ")}</div>}
               </div>
-            </label>
+              {f.archived && (
+                <Button variant="ghost" className="self-center !px-2" disabled={busy} title="Download this old version" aria-label={`Download ${f.name}`} onClick={() => onInstall(f)}>
+                  <Download size={14} />
+                </Button>
+              )}
+            </div>
           );
         })}
         {old > 0 && (
@@ -70,9 +64,10 @@ export function FileList({
           </button>
         )}
       </div>
-      <Button variant="primary" className="mt-3 w-full" disabled={!chosen.length || busy} onClick={() => onInstall(chosen)}>
+      {current.length > 1 && <div className="mt-3 text-xs text-muted">Downloads everything. You pick the components when it installs.</div>}
+      <Button variant="primary" className="mt-2 w-full" disabled={!current.length || busy} onClick={() => onInstall()}>
         <Download size={14} />
-        {chosen.length > 1 ? `Install ${chosen.length} files` : chosen.length && installed.has(`${mod.source}:${mod.id}:${chosen[0].id}`) ? "Reinstall" : "Install"}
+        {current.length > 1 ? `Download all ${current.length} files (${formatBytes(current.reduce((n, f) => n + f.size, 0))})` : allInstalled ? "Reinstall" : "Install"}
       </Button>
     </div>
   );

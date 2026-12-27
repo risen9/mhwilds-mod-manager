@@ -171,7 +171,7 @@ export function DashboardPage({ status, library, settings }: { status?: GameStat
           </section>
         )}
       </div>
-      <QuickInstall mod={quick} installed={installed.files} onClose={() => setQuick(null)} />
+      <QuickInstall mod={quick} onClose={() => setQuick(null)} />
       <ModDetails mod={detail} onClose={() => setDetail(null)} installedFileIds={installed.files} blurAdult={blurAdult} />
     </div>
   );

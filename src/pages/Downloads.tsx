@@ -4,7 +4,8 @@ import { Download as DownloadIcon, ExternalLink, RotateCcw, Trash2 } from "lucid
 import { Badge, Button, Empty, PageHeader } from "../components/ui";
 import type { DownloadEvent } from "../lib/api";
 import { formatBytes } from "../lib/api";
-import { retryDownload } from "../lib/install";
+import { chooseNow, retryDownload } from "../lib/install";
+import { nexusFileUrl } from "../lib/sources/nexus";
 import { useUi } from "../lib/store";
 
 const label: Record<DownloadEvent["status"], string> = {
@@ -17,6 +18,7 @@ const label: Record<DownloadEvent["status"], string> = {
   error: "Failed",
 };
 const tone = (s: DownloadEvent["status"]) => (s === "installed" ? "ok" : s === "error" ? "danger" : s === "choose" || s === "browser" ? "warn" : "muted");
+const statusText = (d: DownloadEvent) => (d.later ? "Next in line on Nexus" : d.hold && d.status === "choose" ? "Downloaded" : label[d.status]);
 const finished = (d: DownloadEvent) => ["installed", "error", "browser"].includes(d.status);
 
 interface Group {
@@ -43,7 +45,7 @@ function groupDownloads(list: DownloadEvent[]): Group[] {
   return [...groups.values()];
 }
 
-export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => void }) {
+export function DownloadsPage() {
   const { downloads, clearFinished, removeDownload } = useUi();
   const list = Object.values(downloads).reverse();
   const groups = groupDownloads(list);
@@ -67,6 +69,9 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
         {groups.map((g) => {
           const nested = g.items.length > 1;
           const done = g.items.filter((d) => d.status === "installed").length;
+          // Files on their way join the picker, which opens by itself when they're in.
+          const moving = g.items.some((d) => ["queued", "downloading", "extracting"].includes(d.status));
+          const ready = g.items.filter((d) => d.hold && d.status === "choose").length;
           return (
             <div key={g.key} className="overflow-hidden rounded-lg border border-line bg-panel">
               <div className="flex items-center gap-4 p-3">
@@ -74,17 +79,22 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-medium">{g.name}</span>
-                    {!nested && <Badge tone={tone(g.items[0].status)}>{label[g.items[0].status]}</Badge>}
+                    {!nested && <Badge tone={tone(g.items[0].status)}>{statusText(g.items[0])}</Badge>}
                     {nested && (
                       <Badge tone={done === g.items.length ? "ok" : "muted"}>
-                        {done} of {g.items.length} files installed
+                        {ready ? `${ready + done} of ${g.items.length} files downloaded` : `${done} of ${g.items.length} files installed`}
                       </Badge>
                     )}
                     <Badge>Nexus</Badge>
                   </div>
                   {!nested && <Detail d={g.items[0]} showFile />}
                 </div>
-                {!nested && <Actions d={g.items[0]} onChoose={onChoose} remove={removeDownload} />}
+                {ready > 0 && !moving && (
+                  <Button variant="primary" onClick={() => chooseNow(g.items[0].modId)}>
+                    Choose what to install
+                  </Button>
+                )}
+                {!nested && <Actions d={g.items[0]} remove={removeDownload} />}
                 {nested && g.items.every(finished) && (
                   <Button variant="ghost" onClick={() => g.items.forEach((d) => removeDownload(d.id))} aria-label="Remove all">
                     <Trash2 size={15} />
@@ -98,11 +108,11 @@ export function DownloadsPage({ onChoose }: { onChoose: (d: DownloadEvent) => vo
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm">{d.fileName || d.name}</span>
-                          <Badge tone={tone(d.status)}>{label[d.status]}</Badge>
+                          <Badge tone={tone(d.status)}>{statusText(d)}</Badge>
                         </div>
                         <Detail d={d} />
                       </div>
-                      <Actions d={d} onChoose={onChoose} remove={removeDownload} />
+                      <Actions d={d} remove={removeDownload} />
                     </div>
                   ))}
                 </div>
@@ -133,17 +143,18 @@ function Detail({ d, showFile }: { d: DownloadEvent; showFile?: boolean }) {
       )}
       {d.error && <div className="selectable mt-1 text-xs text-danger">{d.error}</div>}
       {d.status === "browser" && (
-        <div className="mt-1 text-xs text-muted">Click “Slow download” on the Nexus page that opened. The download starts here on its own.</div>
+        <div className="mt-1 text-xs text-muted">{d.later ? "Its Nexus page opens after the file before it." : "Click “Slow download” on the Nexus page that opened. The download starts here on its own."}</div>
       )}
     </>
   );
 }
 
-function Actions({ d, onChoose, remove }: { d: DownloadEvent; onChoose: (d: DownloadEvent) => void; remove: (id: string) => void }) {
+function Actions({ d, remove }: { d: DownloadEvent; remove: (id: string) => void }) {
+  const askChoice = useUi((s) => s.askChoice);
   return (
     <>
-      {d.status === "choose" && (
-        <Button variant="primary" onClick={() => onChoose(d)}>
+      {d.status === "choose" && !d.hold && (
+        <Button variant="primary" onClick={() => askChoice([d])}>
           Choose options
         </Button>
       )}
@@ -151,7 +162,7 @@ function Actions({ d, onChoose, remove }: { d: DownloadEvent; onChoose: (d: Down
         <Button
           variant="ghost"
           title="Open the Nexus page again"
-          onClick={() => openUrl(`https://www.nexusmods.com/monsterhunterwilds/mods/${d.modId}?tab=files&file_id=${d.fileId}&nmm=1`)}
+          onClick={() => openUrl(nexusFileUrl(d.modId, d.fileId))}
         >
           <ExternalLink size={15} /> Open page
         </Button>

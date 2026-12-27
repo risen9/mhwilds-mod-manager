@@ -87,7 +87,7 @@ export interface ModProvider {
   details(id: number): Promise<ModDetail>;
   /** Start the install. Resolves once the download has been queued (or the
    * user has been sent to the website for a manual step). */
-  install(mod: ModDetail, file: ModFile): Promise<"queued" | "browser">;
+  install(mod: ModDetail, file: ModFile, opts?: { hold?: boolean; onError?: (e: unknown) => void }): Promise<"queued" | "browser">;
 }
 
 export function metaFor(mod: ModDetail, file: ModFile): InstallMeta {

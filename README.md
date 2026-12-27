@@ -31,6 +31,7 @@ Install mods with one click, keep outfits and their parts together, set the load
 - **Profiles you can share.** Keep named sets of mods, such as "Hunting" or "Photo mode", and switch between them. Share a profile as a code, and a friend can import it to get the same mods from Nexus.
 - **Launch Modded / Launch Vanilla.** Vanilla removes every mod from the game folder before it starts the game, and Modded puts your profile back. **Remove mods and verify game files** takes you all the way back to a clean install.
 - **Mod updates.** See which installed mods have newer files on Nexus and update them with one click.
+- **Pick components with previews.** The download button gets all of a mod's current files. When they're in, tick the parts and variants you want in one window that shows each one's preview image.
 - **Downloads you can follow.** Progress for every download, a retry button when one fails, and free Nexus downloads stay listed while they wait for your click on the site.
 - **Your look.** Pick an accent colour and collapse the sidebar to icons.
 - **Auto-updates.** New versions install with one click, and each update is signature-checked.
@@ -48,7 +49,7 @@ Install mods with one click, keep outfits and their parts together, set the load
 Nexus requires a personal API key. Get yours at [nexusmods.com/settings/api-keys](https://www.nexusmods.com/settings/api-keys) and paste it in **Settings → Nexus Mods**.
 
 - **Premium accounts** install with one click, right from the app.
-- **Free accounts** turn on **"Handle Mod Manager Download links"** in Settings. **Install** then opens the mod's page, and after you click **Slow download**, the app finishes the install by itself.
+- **Free accounts** turn on **"Handle Mod Manager Download links"** in Settings. **Install** then opens the mod's page, and after you click **Slow download**, the app does the rest. If the mod has several files, their pages open one after another.
 
 ## How it works
 
