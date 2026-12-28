@@ -5,6 +5,11 @@ Every release needs a `## vX.Y.Z` section here before its version is bumped in
 becomes the GitHub release notes.
 Write for players, not developers: what changed for them, in plain words.
 
+## Unreleased
+
+### Fixed
+- Dragging mods to reorder them in the Load order list works now. Before, only the arrows did.
+
 ## v0.1.5
 
 ### New

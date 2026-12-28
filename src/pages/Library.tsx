@@ -37,6 +37,7 @@ import { encodeProfile, importProfile, installFiles, installLocalFile, modPageUr
 import type { ModDetail, ModFile } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
+import { useDragReorder } from "../lib/useDragReorder";
 
 interface Update {
   detail: ModDetail;
@@ -79,8 +80,6 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const [changing, setChanging] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<null | { id: string; name: string; bundle: string }>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<number | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["library"] });
 
   const run = async (key: string, fn: () => Promise<unknown>) => {
@@ -183,6 +182,10 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     ids.splice(Math.max(0, Math.min(to, ids.length)), 0, id);
     reorder(ids);
   };
+  const { list, scroller, dragId, dropAt, start: startDrag } = useDragReorder(
+    all.map((m) => m.id),
+    move,
+  );
 
   const update = async (g: Group) => {
     const m = g.mods.find((x) => updates[x.id]);
@@ -298,7 +301,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     const src = modImage(m, view?.libraryDir);
     return (
       <div className={clsx("shrink-0 overflow-hidden rounded bg-panel-2", small ? "h-8 w-12" : "h-11 w-18")}>
-        {src && <img src={src} className="h-full w-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />}
+        {src && <img src={src} draggable={false} className="h-full w-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />}
       </div>
     );
   };
@@ -446,38 +449,17 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     return (
       <div
         key={m.id}
-        draggable
-        onDragStart={(e) => {
-          setDragId(m.id);
-          e.dataTransfer.effectAllowed = "move";
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          const r = e.currentTarget.getBoundingClientRect();
-          setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
-        }}
-        onDragEnd={() => {
-          setDragId(null);
-          setDropAt(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (dragId && dropAt !== null) {
-            const from = all.findIndex((x) => x.id === dragId);
-            move(dragId, dropAt > from ? dropAt - 1 : dropAt);
-          }
-          setDragId(null);
-          setDropAt(null);
-        }}
+        onPointerDown={(e) => busy !== "order" && startDrag(e, m.id)}
         className={clsx(
-          "flex items-center gap-3 border-b border-line bg-panel px-3 py-2 last:border-0",
+          "flex items-center gap-3 border-b border-line bg-panel px-3 py-2 select-none last:border-0",
+          dragId ? "cursor-grabbing" : "cursor-grab",
           dragId === m.id && "opacity-40",
           dim && "opacity-40",
           dropAt === i && "shadow-[inset_0_2px_0_var(--color-accent)]",
           dropAt === i + 1 && i === all.length - 1 && "shadow-[inset_0_-2px_0_var(--color-accent)]",
         )}
       >
-        <GripVertical size={15} className="shrink-0 cursor-grab text-muted" />
+        <GripVertical size={15} className="shrink-0 cursor-[inherit] touch-none text-muted" />
         <span className="w-8 shrink-0 text-right font-mono text-xs text-muted">{i + 1}</span>
         <Toggle checked={m.enabled} disabled={busy === m.id} onChange={(v) => setEnabled([m.id], v)} label={`Enable ${m.name}`} />
         {thumb(m, true)}
@@ -669,7 +651,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
         </div>
       )}
 
-      <div className="flex-1 space-y-4 overflow-auto p-6">
+      <div ref={scroller} className="flex-1 space-y-4 overflow-auto p-6">
         {view && view.unmanaged.length > 0 && (
           <button onClick={() => setPage("health")} className="flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/5 p-3 text-left text-sm hover:border-accent">
             <AlertTriangle size={15} className="shrink-0 text-accent" />
@@ -700,7 +682,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           </Empty>
         )}
 
-        {lib && lib.mods.length > 0 && <div className={clsx("rounded-lg border border-line", !menu && "overflow-hidden")}>{mode === "bundles" ? bundleView : orderView}</div>}
+        {lib && lib.mods.length > 0 && <div ref={list} className={clsx("rounded-lg border border-line", !menu && "overflow-hidden")}>{mode === "bundles" ? bundleView : orderView}</div>}
       </div>
 
       {changing && byId.has(changing) && view && (
