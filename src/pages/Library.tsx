@@ -25,6 +25,7 @@ import {
   Share2,
   Shirt,
   Trash2,
+  Undo2,
   Upload,
 } from "lucide-react";
 import type React from "react";
@@ -65,7 +66,7 @@ const groupKey = (m: InstalledMod) => (m.bundle ? `b:${m.bundle.toLowerCase()}` 
 
 export function LibraryPage({ view, settings }: { view?: LibraryView; settings?: Settings }) {
   const qc = useQueryClient();
-  const { toast, setPage } = useUi();
+  const { toast, setPage, ask } = useUi();
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, Update>>({});
@@ -101,6 +102,8 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const all = useMemo(() => lib?.mods ?? [], [lib]);
   const byId = useMemo(() => new Map(all.map((m) => [m.id, m])), [all]);
   const enabledCount = all.filter((m) => m.enabled).length;
+  // Mods the last "Disable all" switched off in this profile that are still off.
+  const undoCount = lib?.disabledAll?.profile === lib?.activeProfile ? (lib?.disabledAll?.ids.filter((id) => byId.get(id)?.enabled === false).length ?? 0) : 0;
   const pendingCount = (view?.pending.add ?? 0) + (view?.pending.remove ?? 0);
   const activeProfile = lib?.profiles.find((p) => p.id === lib.activeProfile);
 
@@ -169,9 +172,9 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   };
 
   const setEnabled = (ids: string[], on: boolean, key = ids[0]) => run(key, () => api.setModsEnabled(ids, on));
-  const uninstall = (mods: InstalledMod[]) => {
+  const uninstall = async (mods: InstalledMod[]) => {
     const what = mods.length === 1 ? mods[0].name : `${mods.length} mods`;
-    if (confirm(`Uninstall ${what}? Their files are removed from the game folder and the library.`))
+    if (await ask(`Uninstall ${what}? Their files are removed from the game folder and the library.`, "Uninstall"))
       run(mods[0].id, () => api.uninstallMods(mods.map((m) => m.id)));
   };
   const apply = () => run("apply", () => api.applyChanges());
@@ -554,9 +557,9 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           {lib.profiles.length > 1 && (
             <Button
               variant="ghost"
-              onClick={() => {
+              onClick={async () => {
                 const other = lib.profiles.find((p) => p.id !== lib.activeProfile)!;
-                if (confirm(`Delete profile “${activeProfile?.name}”? Mods stay installed.`))
+                if (await ask(`Delete profile “${activeProfile?.name}”? Mods stay installed.`, "Delete profile"))
                   run("profile", async () => {
                     const doomed = lib.activeProfile;
                     await api.applyProfile(other.id);
@@ -631,17 +634,17 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           <Button
             variant="ghost"
             disabled={!enabledCount || busy === "all"}
-            onClick={() =>
-              confirm("Disable every mod in this profile?") &&
-              setEnabled(
-                all.filter((m) => m.enabled).map((m) => m.id),
-                false,
-                "all",
-              )
-            }
+            onClick={async () => {
+              if (await ask("Disable every mod in this profile? You can undo this afterwards.", "Disable all")) run("all", api.disableAll);
+            }}
           >
             <PowerOff size={14} /> Disable all
           </Button>
+          {undoCount > 0 && (
+            <Button disabled={busy === "all"} onClick={() => run("all", api.undoDisableAll)} title="Turn on the mods that Disable all switched off">
+              <Undo2 size={14} /> Undo Disable all ({undoCount})
+            </Button>
+          )}
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

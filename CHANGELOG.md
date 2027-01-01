@@ -5,9 +5,13 @@ Every release needs a `## vX.Y.Z` section here before its version is bumped in
 becomes the GitHub release notes.
 Write for players, not developers: what changed for them, in plain words.
 
-## Unreleased
+## v0.1.6
+
+### New
+- **Undo Disable all.** After you use Disable all, a button next to it turns exactly the same mods back on. It's still there after you restart the app.
 
 ### Fixed
+- **Cancel really cancels now.** Disable all, Uninstall, deleting a profile, and "Remove mods and verify game files" went ahead even if you pressed Cancel.
 - Dragging mods to reorder them in the Load order list works now. Before, only the arrows did.
 
 ## v0.1.5

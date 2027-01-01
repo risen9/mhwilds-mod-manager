@@ -18,6 +18,9 @@ export default tseslint.config(
       'react-refresh': reactRefresh,
     },
     rules: {
+      // Tauri's dialog plugin makes these async, so `if (confirm(...))` is always true. Use `ask` from lib/store.
+      'no-restricted-globals': ['error', 'confirm', 'alert', 'prompt'],
+      'no-restricted-properties': ['error', ...['confirm', 'alert', 'prompt'].map((property) => ({ object: 'window', property }))],
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': [
         'warn',

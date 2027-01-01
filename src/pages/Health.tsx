@@ -29,7 +29,7 @@ const fmtDate = (s?: string | number | null) => (s ? new Date(s).toLocaleDateStr
 /** Everything that can stop mods from loading, in one place. */
 export function HealthPage({ status, view, settings }: { status?: GameStatus; view?: LibraryView; settings?: Settings }) {
   const qc = useQueryClient();
-  const { toast, setPage } = useUi();
+  const { toast, setPage, ask } = useUi();
   const [busy, setBusy] = useState<string | null>(null);
   const channel = settings?.refChannel ?? "nightly";
   const latest = useQuery({ queryKey: ["ref-latest", channel], queryFn: () => api.refLatest(channel), staleTime: 10 * 60 * 1000, retry: false });
@@ -318,7 +318,9 @@ export function HealthPage({ status, view, settings }: { status?: GameStatus; vi
           <Button
             variant="danger"
             disabled={busy === "verify" || status.running}
-            onClick={() => confirm("Remove all mods from the game folder and verify with Steam?") && run("verify", api.verifyGame)}
+            onClick={async () => {
+              if (await ask("Remove all mods from the game folder and verify with Steam?", "Remove and verify")) run("verify", api.verifyGame);
+            }}
           >
             <ShieldCheck size={14} /> Remove mods and verify game files
           </Button>
