@@ -242,6 +242,16 @@ fn set_mods_enabled(state: State<AppState>, ids: Vec<String>, enabled: bool) -> 
 }
 
 #[tauri::command]
+fn disable_all(state: State<AppState>) -> CmdResult<Option<ApplyReport>> {
+    edit(&state, |st, _| st.disable_all())
+}
+
+#[tauri::command]
+fn undo_disable_all(state: State<AppState>) -> CmdResult<Option<ApplyReport>> {
+    edit(&state, |st, _| st.undo_disable_all())
+}
+
+#[tauri::command]
 fn reorder_mods(state: State<AppState>, ids: Vec<String>) -> CmdResult<Option<ApplyReport>> {
     edit(&state, |st, _| st.reorder(&ids))
 }
@@ -786,6 +796,8 @@ pub fn run() {
             acknowledge_update,
             get_library,
             set_mods_enabled,
+            disable_all,
+            undo_disable_all,
             reorder_mods,
             rename_mod,
             uninstall_mods,

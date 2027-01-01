@@ -119,6 +119,14 @@ pub struct Profile {
     pub enabled: Vec<String>,
 }
 
+/// What the last "Disable all" switched off, so it can be undone.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DisabledAll {
+    pub profile: String,
+    pub ids: Vec<String>,
+}
+
 /// One file the app put in the game folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +163,8 @@ pub struct Library {
     /// One-time library fixes already run (see `Store::tidy`).
     #[serde(default)]
     pub tidied: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_all: Option<DisabledAll>,
 }
 
 impl Default for Library {
@@ -168,6 +178,7 @@ impl Default for Library {
             last_build_id: None,
             last_applied: None,
             tidied: TIDY_VERSION,
+            disabled_all: None,
         }
     }
 }
@@ -480,6 +491,41 @@ impl Store {
         self.save()
     }
 
+    /// Turn every mod off and remember which were on.
+    pub fn disable_all(&mut self) -> Result<()> {
+        let ids: Vec<String> = self.lib.mods.iter().filter(|m| m.enabled).map(|m| m.id.clone()).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.lib.disabled_all = Some(DisabledAll { profile: self.lib.active_profile.clone(), ids: ids.clone() });
+        self.set_enabled(&ids, false)
+    }
+
+    /// Turn exactly those mods on again. Unlike `set_enabled` on many mods,
+    /// this never skips variants: whatever was on comes back. Mods turned on
+    /// since then stay on, unless they are another variant of one coming back.
+    pub fn undo_disable_all(&mut self) -> Result<()> {
+        let active = &self.lib.active_profile;
+        let Some(was) = self.lib.disabled_all.take_if(|d| d.profile == *active) else {
+            bail!("There is nothing to undo in this profile.");
+        };
+        let ids: HashSet<String> = was.ids.into_iter().collect();
+        let keys: HashSet<String> = self.lib.mods.iter().filter(|m| ids.contains(&m.id)).filter_map(exclusive_key).collect();
+        let mut changes = vec![];
+        for m in &mut self.lib.mods {
+            let on = ids.contains(&m.id) || (m.enabled && !exclusive_key(m).is_some_and(|k| keys.contains(&k)));
+            if on != m.enabled {
+                m.enabled = on;
+                changes.push((m.id.clone(), on));
+            }
+        }
+        for (id, on) in changes {
+            self.mark_in_profile(&id, on);
+        }
+        self.lib.vanilla_mode = false;
+        self.save()
+    }
+
     /// Set the load order. `ids` may list only some mods; they move into the
     /// slots those mods held, in the given order.
     pub fn reorder(&mut self, ids: &[String]) -> Result<()> {
@@ -584,6 +630,13 @@ impl Store {
         for p in &mut self.lib.profiles {
             let mut seen = HashSet::new();
             p.enabled = p.enabled.iter().map(|id| drop.get(id).cloned().unwrap_or_else(|| id.clone())).filter(|id| seen.insert(id.clone())).collect();
+        }
+        if let Some(d) = &mut self.lib.disabled_all {
+            for id in &mut d.ids {
+                if let Some(k) = drop.get(id) {
+                    *id = k.clone();
+                }
+            }
         }
         // The kept copy has the same files, so what's in the game folder now
         // simply belongs to it.
@@ -1089,6 +1142,48 @@ pub mod tests {
         let again = vec![part(2, "Blue", &[("natives/STM/y.tex", "blue2")], &[0])];
         assert!(s.finalize_batch(&g, again, true)[0].error.is_none());
         assert_eq!(s.lib.mods.len(), 3);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn disable_all_can_be_undone() {
+        let (root, g) = fake_game();
+        let mut s = Store::load(root.join("library.json"));
+        let names = ["Gloss (Oily)", "Gloss (Wet)", "Hat", "Cape"];
+        let ids: Vec<String> = names.iter().map(|n| install(&mut s, &g, &root, n, &[(&format!("{n}.pak"), n)], &[0])[0].id.clone()).collect();
+        for m in &mut s.lib.mods[..2] {
+            m.bundle = "Body".into();
+        }
+        // Both variants were on, and Cape was off on purpose.
+        s.set_enabled(&ids[3..], false).unwrap();
+        s.apply(&g).unwrap();
+        let on = |s: &Store| s.lib.mods.iter().map(|m| m.enabled).collect::<Vec<_>>();
+        assert!(s.undo_disable_all().is_err());
+
+        s.disable_all().unwrap();
+        assert_eq!(on(&s), [false; 4]);
+        // Survives a restart, and nothing is left to apply afterwards.
+        let mut s = Store::load(root.join("library.json"));
+        s.undo_disable_all().unwrap();
+        assert_eq!(on(&s), [true, true, true, false]);
+        assert_eq!(s.lib.profiles[0].enabled.len(), 3);
+        assert_eq!(s.pending(), Pending::default());
+        assert!(s.undo_disable_all().is_err());
+
+        // A mod turned on in between stays on.
+        s.disable_all().unwrap();
+        s.set_enabled(&ids[3..], true).unwrap();
+        s.undo_disable_all().unwrap();
+        assert_eq!(on(&s), [true; 4]);
+
+        // Another profile has nothing to undo, and doesn't lose this one's.
+        s.disable_all().unwrap();
+        let p = s.create_profile("Other", false).unwrap();
+        s.apply_profile(&p.id).unwrap();
+        assert!(s.undo_disable_all().is_err());
+        s.apply_profile("default").unwrap();
+        s.undo_disable_all().unwrap();
+        assert_eq!(on(&s), [true; 4]);
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
 

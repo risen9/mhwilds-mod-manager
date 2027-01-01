@@ -9,6 +9,14 @@ export interface Toast {
   text: string;
 }
 
+/** A yes/no question on screen. */
+export interface Question {
+  text: string;
+  /** What the button that goes ahead says. */
+  action: string;
+  answer: (yes: boolean) => void;
+}
+
 interface UiState {
   page: Page;
   setPage: (p: Page) => void;
@@ -22,6 +30,9 @@ interface UiState {
   choices: DownloadEvent[][];
   askChoice: (ds: DownloadEvent[]) => void;
   closeChoice: () => void;
+  question: Question | null;
+  /** Ask before doing something. Resolves to true only if the user pressed the action button. */
+  ask: (text: string, action: string) => Promise<boolean>;
   toasts: Toast[];
   toast: (text: string, kind?: Toast["kind"]) => void;
   dismissToast: (id: number) => void;
@@ -65,6 +76,23 @@ export const useUi = create<UiState>((set) => ({
       return { choices: s.choices.flatMap((c, i) => (i === at ? [ds] : same(c) ? [] : [c])) };
     }),
   closeChoice: () => set((s) => ({ choices: s.choices.slice(1) })),
+  question: null,
+  ask: (text, action) =>
+    new Promise((resolve) =>
+      set((s) => {
+        s.question?.answer(false);
+        return {
+          question: {
+            text,
+            action,
+            answer: (yes) => {
+              set({ question: null });
+              resolve(yes);
+            },
+          },
+        };
+      }),
+    ),
   toasts: [],
   toast: (text, kind = "info") => {
     const id = ++toastId;

@@ -25,6 +25,7 @@ import {
   Share2,
   Shirt,
   Trash2,
+  Undo2,
   Upload,
 } from "lucide-react";
 import type React from "react";
@@ -37,6 +38,7 @@ import { encodeProfile, importProfile, installFiles, installLocalFile, modPageUr
 import type { ModDetail, ModFile } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
+import { useDragReorder } from "../lib/useDragReorder";
 
 interface Update {
   detail: ModDetail;
@@ -64,7 +66,7 @@ const groupKey = (m: InstalledMod) => (m.bundle ? `b:${m.bundle.toLowerCase()}` 
 
 export function LibraryPage({ view, settings }: { view?: LibraryView; settings?: Settings }) {
   const qc = useQueryClient();
-  const { toast, setPage } = useUi();
+  const { toast, setPage, ask } = useUi();
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, Update>>({});
@@ -79,8 +81,6 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const [changing, setChanging] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<null | { id: string; name: string; bundle: string }>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<number | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["library"] });
 
   const run = async (key: string, fn: () => Promise<unknown>) => {
@@ -102,6 +102,8 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const all = useMemo(() => lib?.mods ?? [], [lib]);
   const byId = useMemo(() => new Map(all.map((m) => [m.id, m])), [all]);
   const enabledCount = all.filter((m) => m.enabled).length;
+  // Mods the last "Disable all" switched off in this profile that are still off.
+  const undoCount = lib?.disabledAll?.profile === lib?.activeProfile ? (lib?.disabledAll?.ids.filter((id) => byId.get(id)?.enabled === false).length ?? 0) : 0;
   const pendingCount = (view?.pending.add ?? 0) + (view?.pending.remove ?? 0);
   const activeProfile = lib?.profiles.find((p) => p.id === lib.activeProfile);
 
@@ -170,9 +172,9 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   };
 
   const setEnabled = (ids: string[], on: boolean, key = ids[0]) => run(key, () => api.setModsEnabled(ids, on));
-  const uninstall = (mods: InstalledMod[]) => {
+  const uninstall = async (mods: InstalledMod[]) => {
     const what = mods.length === 1 ? mods[0].name : `${mods.length} mods`;
-    if (confirm(`Uninstall ${what}? Their files are removed from the game folder and the library.`))
+    if (await ask(`Uninstall ${what}? Their files are removed from the game folder and the library.`, "Uninstall"))
       run(mods[0].id, () => api.uninstallMods(mods.map((m) => m.id)));
   };
   const apply = () => run("apply", () => api.applyChanges());
@@ -183,6 +185,10 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     ids.splice(Math.max(0, Math.min(to, ids.length)), 0, id);
     reorder(ids);
   };
+  const { list, scroller, dragId, dropAt, start: startDrag } = useDragReorder(
+    all.map((m) => m.id),
+    move,
+  );
 
   const update = async (g: Group) => {
     const m = g.mods.find((x) => updates[x.id]);
@@ -298,7 +304,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     const src = modImage(m, view?.libraryDir);
     return (
       <div className={clsx("shrink-0 overflow-hidden rounded bg-panel-2", small ? "h-8 w-12" : "h-11 w-18")}>
-        {src && <img src={src} className="h-full w-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />}
+        {src && <img src={src} draggable={false} className="h-full w-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = "none")} />}
       </div>
     );
   };
@@ -446,38 +452,17 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     return (
       <div
         key={m.id}
-        draggable
-        onDragStart={(e) => {
-          setDragId(m.id);
-          e.dataTransfer.effectAllowed = "move";
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          const r = e.currentTarget.getBoundingClientRect();
-          setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1);
-        }}
-        onDragEnd={() => {
-          setDragId(null);
-          setDropAt(null);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (dragId && dropAt !== null) {
-            const from = all.findIndex((x) => x.id === dragId);
-            move(dragId, dropAt > from ? dropAt - 1 : dropAt);
-          }
-          setDragId(null);
-          setDropAt(null);
-        }}
+        onPointerDown={(e) => busy !== "order" && startDrag(e, m.id)}
         className={clsx(
-          "flex items-center gap-3 border-b border-line bg-panel px-3 py-2 last:border-0",
+          "flex items-center gap-3 border-b border-line bg-panel px-3 py-2 select-none last:border-0",
+          dragId ? "cursor-grabbing" : "cursor-grab",
           dragId === m.id && "opacity-40",
           dim && "opacity-40",
           dropAt === i && "shadow-[inset_0_2px_0_var(--color-accent)]",
           dropAt === i + 1 && i === all.length - 1 && "shadow-[inset_0_-2px_0_var(--color-accent)]",
         )}
       >
-        <GripVertical size={15} className="shrink-0 cursor-grab text-muted" />
+        <GripVertical size={15} className="shrink-0 cursor-[inherit] touch-none text-muted" />
         <span className="w-8 shrink-0 text-right font-mono text-xs text-muted">{i + 1}</span>
         <Toggle checked={m.enabled} disabled={busy === m.id} onChange={(v) => setEnabled([m.id], v)} label={`Enable ${m.name}`} />
         {thumb(m, true)}
@@ -572,9 +557,9 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           {lib.profiles.length > 1 && (
             <Button
               variant="ghost"
-              onClick={() => {
+              onClick={async () => {
                 const other = lib.profiles.find((p) => p.id !== lib.activeProfile)!;
-                if (confirm(`Delete profile “${activeProfile?.name}”? Mods stay installed.`))
+                if (await ask(`Delete profile “${activeProfile?.name}”? Mods stay installed.`, "Delete profile"))
                   run("profile", async () => {
                     const doomed = lib.activeProfile;
                     await api.applyProfile(other.id);
@@ -649,17 +634,17 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           <Button
             variant="ghost"
             disabled={!enabledCount || busy === "all"}
-            onClick={() =>
-              confirm("Disable every mod in this profile?") &&
-              setEnabled(
-                all.filter((m) => m.enabled).map((m) => m.id),
-                false,
-                "all",
-              )
-            }
+            onClick={async () => {
+              if (await ask("Disable every mod in this profile? You can undo this afterwards.", "Disable all")) run("all", api.disableAll);
+            }}
           >
             <PowerOff size={14} /> Disable all
           </Button>
+          {undoCount > 0 && (
+            <Button disabled={busy === "all"} onClick={() => run("all", api.undoDisableAll)} title="Turn on the mods that Disable all switched off">
+              <Undo2 size={14} /> Undo Disable all ({undoCount})
+            </Button>
+          )}
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -669,7 +654,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
         </div>
       )}
 
-      <div className="flex-1 space-y-4 overflow-auto p-6">
+      <div ref={scroller} className="flex-1 space-y-4 overflow-auto p-6">
         {view && view.unmanaged.length > 0 && (
           <button onClick={() => setPage("health")} className="flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/5 p-3 text-left text-sm hover:border-accent">
             <AlertTriangle size={15} className="shrink-0 text-accent" />
@@ -700,7 +685,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
           </Empty>
         )}
 
-        {lib && lib.mods.length > 0 && <div className={clsx("rounded-lg border border-line", !menu && "overflow-hidden")}>{mode === "bundles" ? bundleView : orderView}</div>}
+        {lib && lib.mods.length > 0 && <div ref={list} className={clsx("rounded-lg border border-line", !menu && "overflow-hidden")}>{mode === "bundles" ? bundleView : orderView}</div>}
       </div>
 
       {changing && byId.has(changing) && view && (

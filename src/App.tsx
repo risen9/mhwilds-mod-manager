@@ -5,6 +5,7 @@ import { FileDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChoiceModal } from "./components/ChoiceModal";
 import { Sidebar } from "./components/Sidebar";
+import { ConfirmModal } from "./components/ConfirmModal";
 import { Toasts } from "./components/Toasts";
 import type { DownloadEvent } from "./lib/api";
 import { api, applySummary } from "./lib/api";
@@ -149,6 +150,7 @@ export default function App() {
         </div>
       )}
       <ChoiceModal />
+      <ConfirmModal />
       <Toasts />
     </div>
   );

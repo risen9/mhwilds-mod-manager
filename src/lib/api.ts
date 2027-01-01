@@ -89,6 +89,8 @@ export interface Library {
   mods: InstalledMod[];
   profiles: Profile[];
   activeProfile: string;
+  /** What the last "Disable all" switched off, until it's undone. */
+  disabledAll?: { profile: string; ids: string[] } | null;
   vanillaMode: boolean;
   lastBuildId?: string | null;
   lastApplied?: string | null;
@@ -254,6 +256,8 @@ export const api = {
   acknowledgeUpdate: () => invoke<void>("acknowledge_update"),
 
   getLibrary: () => invoke<LibraryView>("get_library"),
+  disableAll: () => invoke<ApplyReport | null>("disable_all"),
+  undoDisableAll: () => invoke<ApplyReport | null>("undo_disable_all"),
   setModsEnabled: (ids: string[], enabled: boolean) => invoke<ApplyReport | null>("set_mods_enabled", { ids, enabled }),
   reorderMods: (ids: string[]) => invoke<ApplyReport | null>("reorder_mods", { ids }),
   renameMod: (id: string, name: string, bundle?: string) => invoke<void>("rename_mod", { id, name, bundle }),
