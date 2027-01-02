@@ -164,6 +164,18 @@ export async function retryDownload(d: DownloadEvent) {
   }
 }
 
+/** After an install from the user's own archive: move that archive to the
+ * Recycle Bin, unless they turned this off. */
+export async function recycleArchive(stagingId: string) {
+  const { toast } = useUi.getState();
+  try {
+    const name = await api.recycleArchive(stagingId);
+    if (name) toast(`Moved ${name} to the Recycle Bin`, "info");
+  } catch (e) {
+    toast(errText(e), "error");
+  }
+}
+
 /** Install an archive or pak from disk (button or drag and drop). */
 export async function installLocalFile(path: string) {
   const { toast, askChoice } = useUi.getState();
@@ -174,6 +186,7 @@ export async function installLocalFile(path: string) {
     if (staged.scan.options.length === 1) {
       const added = await api.finalizeInstall(staged.stagingId, [0], meta);
       toast(`Installed ${added[0]?.name ?? name}`, "ok");
+      await recycleArchive(staged.stagingId);
     } else {
       askChoice([{ id: staged.stagingId, provider: "nexus", modId: 0, fileId: 0, name, status: "choose", received: 0, total: 0, staged, meta }]);
     }

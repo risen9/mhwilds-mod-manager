@@ -19,8 +19,8 @@ Install mods with one click, keep outfits and their parts together, set the load
 - **Built-in Mods Store.** Browse, search and preview Monster Hunter Wilds mods from **Nexus Mods** without leaving the app. Filter by category, date, endorsements, downloads, size, author and tag, and hide mods you already have. The Dashboard shows what's trending and what's new.
 - **One-click installs, with a choice of parts.** Mods that ship several options (outfit pieces, colour variants, body types, add-ons) open a picker so you tick exactly what you want. Each part becomes its own entry, grouped under the mod, so you can switch a single piece off later without reinstalling.
 - **Understands every Wilds mod format.** Pak mods, loose `natives\STM` files, REFramework Lua scripts and plugins, Fluffy-style `modinfo.ini` folders and nested archives (`.zip`, `.7z`, `.rar`) all install the same way. Readmes and preview images are kept out of the game folder.
-- **Drag and drop.** Drop an archive or `.pak` anywhere on the window to install it.
-- **Bundles and load order.** My Mods groups parts of the same mod together with their preview images. Switch to **Load order** to drag mods up and down. Mods lower in the list win when two of them change the same file, and every pak is renumbered for you (`x0000`, `x0001`, …), so there are never gaps to fix.
+- **Drag and drop.** Drop an archive or `.pak` anywhere on the window to install it. The archive then moves to the Recycle Bin, unless you turn that off in Settings.
+- **Bundles and load order.** My Mods groups parts of the same mod together with their preview images, sorted by name or by what you installed last. Switch to **Load order** to drag mods up and down. Mods lower in the list win when two of them change the same file, and every pak is renumbered for you (`x0000`, `x0001`, …), so there are never gaps to fix.
 - **Change armor on Mangie's outfits.** Got Mangie's Armor Replacement Editor from [their Patreon](https://www.patreon.com/mangiew)? Point the app at your copy, then use **Change armor…** in an outfit's menu. The app hands the outfit to the tool and installs the result next to the original. The tool itself isn't included.
 - **Conflict badges.** Mods that replace each other's files are marked **Overrides** or **Overridden**, and the Health page lists every clashing file and which mod wins.
 - **Stage, then Apply.** Switching mods on and off is instant and nothing touches the game folder until you press **Apply** or launch the game. Prefer the old way? Turn on **Apply changes right away** in Settings.
@@ -110,6 +110,7 @@ src-tauri/src/           Rust backend (Tauri 2)
   fluffy.rs              Fluffy Mod Manager import (unit-tested)
   armor.rs               hands outfits to the user's copy of Mangie's armor tool (unit-tested)
   reframework.rs         REFramework downloads from GitHub releases
+  recycle.rs             moves installed archives to the Recycle Bin (unit-tested)
   nexus.rs               Nexus Mods API client
   lib.rs                 commands, downloads, nxm:// links
 ```

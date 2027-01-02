@@ -4,6 +4,7 @@ mod fluffy;
 mod game;
 mod mods;
 mod nexus;
+mod recycle;
 mod reframework;
 
 use futures_util::StreamExt;
@@ -12,6 +13,7 @@ use mods::{ApplyReport, InstallMeta, InstalledMod, Library, ModSource, Staged, S
 use nexus::{NexusUser, NxmLink};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -44,6 +46,9 @@ pub struct Settings {
     /// Apply changes to the game folder right away instead of waiting for Apply.
     #[serde(default)]
     pub auto_apply: bool,
+    /// Move an archive to the Recycle Bin once its mod is in the library.
+    #[serde(default = "yes")]
+    pub recycle_archives: bool,
     /// REFramework build to install: "nightly" or "stable".
     #[serde(default = "nightly")]
     pub ref_channel: String,
@@ -73,6 +78,8 @@ struct AppState {
     recent_nxm: Mutex<Vec<(String, std::time::Instant)>>,
     /// The outfit that's open in Mangie's armor tool.
     armor: Mutex<Option<armor::Session>>,
+    /// The user's own archives that are being installed, by staging id.
+    sources: Mutex<HashMap<String, recycle::Source>>,
 }
 
 impl AppState {
@@ -484,7 +491,27 @@ fn fix_ref_settings(state: State<AppState>) -> CmdResult<bool> {
 async fn stage_local(state: State<'_, AppState>, path: String) -> CmdResult<Staged> {
     let g = state.game()?;
     let p = PathBuf::from(path);
-    tauri::async_runtime::spawn_blocking(move || mods::stage(&g, &p)).await.map_err(err)?.map_err(err)
+    let source = recycle::Source::of(&p);
+    let staged = tauri::async_runtime::spawn_blocking(move || mods::stage(&g, &p)).await.map_err(err)?.map_err(err)?;
+    if let Some(s) = source {
+        state.sources.lock().unwrap().insert(staged.staging_id.clone(), s);
+    }
+    Ok(staged)
+}
+
+/// The mod from this archive is in the library, so the archive can go to the
+/// Recycle Bin. Returns its name if it was moved, `None` if there's nothing
+/// to move or the user turned this off.
+#[tauri::command]
+async fn recycle_archive(state: State<'_, AppState>, staging_id: String) -> CmdResult<Option<String>> {
+    let source = state.sources.lock().unwrap().remove(&staging_id);
+    let Some(s) = source.filter(|_| state.settings.lock().unwrap().recycle_archives) else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || match s.recycle() {
+        Ok(moved) => Ok(moved.then(|| s.file_name())),
+        Err(e) => Err(format!("{} is still where it was: {e}.", s.file_name())),
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -524,6 +551,7 @@ fn finalize_batch(state: State<AppState>, items: Vec<mods::BatchItem>) -> CmdRes
 
 #[tauri::command]
 fn cancel_install(state: State<AppState>, staging_id: String) -> CmdResult<()> {
+    state.sources.lock().unwrap().remove(&staging_id);
     let g = state.game()?;
     state.store.lock().unwrap().discard_staging(&g, &staging_id);
     Ok(())
@@ -774,7 +802,7 @@ pub fn run() {
                 std::fs::remove_dir_all(g.staging()).ok();
                 std::fs::remove_dir_all(g.armor()).ok();
             }
-            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]), armor: Mutex::new(None) });
+            app.manage(AppState { data_dir, settings: Mutex::new(settings), store: Mutex::new(store), pending_nxm: Mutex::new(vec![]), recent_nxm: Mutex::new(vec![]), armor: Mutex::new(None), sources: Mutex::new(HashMap::new()) });
 
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 queue_links(app.handle(), urls.into_iter().map(|u| u.to_string()).collect());
@@ -819,6 +847,7 @@ pub fn run() {
             install_reframework,
             fix_ref_settings,
             stage_local,
+            recycle_archive,
             finalize_install,
             finalize_batch,
             cancel_install,

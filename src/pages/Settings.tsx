@@ -119,6 +119,16 @@ export function SettingsPage({ settings }: { settings?: Settings }) {
             </div>
             <Toggle checked={!!settings?.autoApply} onChange={(v) => save({ autoApply: v })} />
           </label>
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm">Move archives to the Recycle Bin after installing</div>
+              <div className="text-xs text-muted">
+                When you install a .zip, .7z or .rar from your PC, the archive goes to the Recycle Bin once the mod is in your library. It stays where it is if
+                the install fails or you cancel.
+              </div>
+            </div>
+            <Toggle checked={settings?.recycleArchives !== false} onChange={(v) => save({ recycleArchives: v })} />
+          </label>
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-sm">REFramework channel</div>

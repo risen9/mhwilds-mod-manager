@@ -16,6 +16,8 @@ export interface Settings {
   autoEnable: boolean;
   /** Apply every change to the game folder right away. */
   autoApply: boolean;
+  /** Move an archive to the Recycle Bin once its mod is in the library. */
+  recycleArchives: boolean;
   refChannel: "nightly" | "stable";
   /** The user's own copy of Mangie's Armor Replacement Editor. */
   armorToolPath?: string | null;
@@ -285,6 +287,8 @@ export const api = {
   fixRefSettings: () => invoke<boolean>("fix_ref_settings"),
 
   stageLocal: (path: string) => invoke<Staged>("stage_local", { path }),
+  /** Call once the mod is installed. Resolves to the archive's name if it went to the Recycle Bin. */
+  recycleArchive: (stagingId: string) => invoke<string | null>("recycle_archive", { stagingId }),
   finalizeInstall: (stagingId: string, choices: number[], meta: InstallMeta) =>
     invoke<InstalledMod[]>("finalize_install", { stagingId, choices, meta }),
   finalizeBatch: (items: BatchItem[]) => invoke<BatchReport>("finalize_batch", { items }),

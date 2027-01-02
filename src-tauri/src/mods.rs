@@ -620,6 +620,8 @@ impl Store {
                 if k.bundle.is_empty() {
                     k.bundle = d.bundle.clone();
                 }
+                // Installing it again counts as recent.
+                k.installed_at = k.installed_at.max(d.installed_at);
                 drop.insert(d.id.clone(), k.id.clone());
             }
         }
@@ -1212,9 +1214,11 @@ pub mod tests {
         }
         s.apply(&g).unwrap();
         assert_eq!(s.lib.mods.len(), 7);
+        let latest = s.lib.mods.iter().filter(|m| m.name == "01. Ashara").map(|m| m.installed_at).max().unwrap();
         assert_eq!(s.conflicts().len(), 1, "the copies clash with each other");
 
         assert_eq!(s.tidy(&g).unwrap(), 2);
+        assert_eq!(s.lib.mods.iter().find(|m| m.name == "01. Ashara").unwrap().installed_at, latest);
         assert_eq!(s.lib.mods.len(), 5);
         assert!(s.conflicts().is_empty());
         let ess: Vec<&str> = s.lib.mods.iter().filter(|m| m.name.contains("Essential")).map(|m| m.bundle.as_str()).collect();

@@ -5,6 +5,12 @@ Every release needs a `## vX.Y.Z` section here before its version is bumped in
 becomes the GitHub release notes.
 Write for players, not developers: what changed for them, in plain words.
 
+## v0.1.7
+
+### New
+- **Sort by recently installed.** My Mods has a sort menu next to the filter box. Pick "Recently installed" and the newest mods come first, with how long ago you added each one. An outfit moves to the top when any of its parts is added or updated. The app remembers your pick, and the load order doesn't change.
+- **No more leftover archives.** When you install a .zip, .7z or .rar from your PC, the app moves it to the Recycle Bin once the mod is in your library. If the install fails or you cancel, the archive stays where it was. It's never deleted for good without Windows asking you first. You can turn this off in Settings, under Game.
+
 ## v0.1.6
 
 ### New

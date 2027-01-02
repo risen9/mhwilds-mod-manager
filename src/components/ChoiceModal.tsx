@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ImageOff } from "lucide-react";
 import type { DownloadEvent, ModOption } from "../lib/api";
 import { api, formatBytes, optionImage } from "../lib/api";
-import { afterInstalled, infoFor } from "../lib/install";
+import { afterInstalled, infoFor, recycleArchive } from "../lib/install";
 import { errText, useUi } from "../lib/store";
 import { Button, Modal } from "./ui";
 
@@ -92,6 +92,7 @@ function Picker({ downloads }: { downloads: DownloadEvent[] }) {
         else {
           if (keepable) upsertDownload({ ...d, status: "installed", staged: null });
           afterInstalled(d);
+          if (!keepable) recycleArchive(d.staged!.stagingId);
         }
       }
       const added = report.results.flatMap((r) => r.installed);
