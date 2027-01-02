@@ -250,6 +250,15 @@ pub struct ApplyReport {
     pub ref_settings: Vec<String>,
 }
 
+/// Where EMV Engine (and pose tools built on it) look for poses.
+const POSES_DIR: &str = "reframework/data/EMV_Engine/Poses";
+
+/// A pose pack that ships bare .json files, without the folder they belong in.
+/// The library keeps them as shipped; they get their folder when deployed.
+fn is_bare_poses(files: &[ModFile]) -> bool {
+    !files.is_empty() && files.iter().all(|f| !f.pak && !f.path.contains('/') && f.path.to_lowercase().ends_with(".json"))
+}
+
 struct Want {
     mod_id: String,
     src: String,
@@ -705,8 +714,11 @@ impl Store {
         }
         let mut pak_no = 0;
         for m in self.lib.mods.iter().filter(|m| m.enabled) {
+            let poses = is_bare_poses(&m.files);
             for f in &m.files {
-                let dest = if f.pak {
+                let dest = if poses {
+                    format!("{POSES_DIR}/{}", f.path)
+                } else if f.pak {
                     let name = f.path.rsplit('/').next().unwrap_or(&f.path);
                     let d = format!("pak_mods/x{pak_no:04}-{name}");
                     pak_no += 1;
@@ -1186,6 +1198,31 @@ pub mod tests {
         s.apply_profile("default").unwrap();
         s.undo_disable_all().unwrap();
         assert_eq!(on(&s), [true; 4]);
+        fs::remove_dir_all(root.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn bare_poses_go_where_pose_tools_read_them() {
+        let (root, g) = fake_game();
+        let mut s = Store::load(root.join("library.json"));
+        let m = install(&mut s, &g, &root, "Pack", &[("Sit.json", "{}"), ("Stand.JSON", "{}")], &[0]);
+        // Up to v0.1.6 they were put at the top of the game folder.
+        let src = g.library().join(&m[0].id).join("Sit.json");
+        let old = root.join("Sit.json");
+        link_or_copy(&src, &old).unwrap();
+        let meta = fs::metadata(&old).unwrap();
+        s.lib.deployed.insert("sit.json".into(), Deployed { dest: "Sit.json".into(), mod_id: m[0].id.clone(), src: "Sit.json".into(), size: meta.len(), mtime: mtime(&meta), backup: None });
+        // A mod with other files keeps its own layout.
+        install(&mut s, &g, &root, "Tool", &[("reframework/autorun/t.lua", "x"), ("t.json", "{}")], &[0]);
+        s.apply(&g).unwrap();
+        let poses = g.reframework().join("data/EMV_Engine/Poses");
+        assert!(!old.exists(), "the misplaced copy is moved");
+        assert!(poses.join("Sit.json").is_file() && poses.join("Stand.JSON").is_file());
+        assert!(!poses.join("t.json").exists() && root.join("t.json").is_file());
+        assert_eq!(s.pending(), Pending::default());
+        s.set_enabled(&[m[0].id.clone()], false).unwrap();
+        s.apply(&g).unwrap();
+        assert!(!poses.join("Sit.json").exists() && src.is_file());
         fs::remove_dir_all(root.parent().unwrap()).ok();
     }
 
