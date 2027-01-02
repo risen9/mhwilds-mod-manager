@@ -267,9 +267,8 @@ pub fn scan(base: &Path) -> Result<ScanResult> {
                     size: *size,
                 });
             } else if rel.to_lowercase().ends_with(".json") {
-                // Pose packs ship bare .json files that go in the game folder
-                // (that's where Fluffy puts them and where pose tools read
-                // them). Each folder of them is one option.
+                // Pose packs ship bare .json files. Each folder of them is one
+                // option; deploying puts them where pose tools read them.
                 let (dir, name) = split(rel);
                 let opt = loose_json.entry(dir.to_string()).or_insert_with(|| ModOption { label: dir.to_string(), info: None, preview: None, files: vec![], size: 0 });
                 opt.files.push(OptionFile { src: rel.clone(), dest: name.to_string(), pak: false });

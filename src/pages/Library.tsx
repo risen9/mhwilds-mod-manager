@@ -33,8 +33,9 @@ import { useMemo, useState } from "react";
 import { ArmorModal } from "../components/ArmorModal";
 import { Badge, Button, Empty, Modal, PageHeader, Toggle } from "../components/ui";
 import type { ApplyReport, Folder, InstalledMod, LibraryView, Settings } from "../lib/api";
-import { api, applySummary, formatBytes, modImage, modKinds } from "../lib/api";
+import { api, applySummary, formatBytes, modImage, modKinds, timeAgo } from "../lib/api";
 import { encodeProfile, importProfile, installFiles, installLocalFile, modPageUrl } from "../lib/install";
+import { type LibrarySort, usePrefs } from "../lib/prefs";
 import type { ModDetail, ModFile } from "../lib/sources";
 import { providers } from "../lib/sources";
 import { errText, useUi } from "../lib/store";
@@ -62,6 +63,9 @@ const exclusiveKey = (m: InstalledMod) => {
   return m.bundle && n.endsWith(")") && i > 0 ? `${m.bundle.toLowerCase()}|${n.slice(0, i).trim().toLowerCase()}` : null;
 };
 
+/** When a bundle last got something new. */
+const installedAt = (mods: InstalledMod[]) => Math.max(...mods.map((m) => Date.parse(m.installedAt) || 0));
+
 const groupKey = (m: InstalledMod) => (m.bundle ? `b:${m.bundle.toLowerCase()}` : m.source?.modId ? `n:${m.source.modId}` : m.id);
 
 export function LibraryPage({ view, settings }: { view?: LibraryView; settings?: Settings }) {
@@ -73,6 +77,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
   const [checking, setChecking] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
   const [mode, setMode] = useState<Mode>("bundles");
+  const { librarySort: sort, setLibrarySort: setSort } = usePrefs();
   const [menu, setMenu] = useState<string | null>(null);
   const [folders, setFolders] = useState(false);
   const [share, setShare] = useState<null | { code: string; skipped: number }>(null);
@@ -162,8 +167,8 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
       if (g) g.mods.push(m);
       else map.set(key, { key, name: m.bundle || m.name, mods: [m] });
     }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [all, filter, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+    return [...map.values()].sort((a, b) => (sort === "recent" ? installedAt(b.mods) - installedAt(a.mods) : 0) || a.name.localeCompare(b.name));
+  }, [all, filter, tab, sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const installFromFile = async () => {
     const paths = await openDialog({ multiple: true, filters: [{ name: "Mod archives or paks", extensions: ["zip", "7z", "rar", "pak"] }] });
@@ -366,8 +371,11 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
     </div>
   );
 
+  /** Only shown while sorting by it. */
+  const installedText = (mods: InstalledMod[]) => mode === "bundles" && sort === "recent" && `installed ${timeAgo(installedAt(mods))}`;
+
   const meta = (m: InstalledMod, child: boolean) =>
-    [!child && m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} file${m.files.length === 1 ? "" : "s"}`]
+    [!child && m.author && `by ${m.author}`, m.version && `v${m.version}`, formatBytes(m.size), `${m.files.length} file${m.files.length === 1 ? "" : "s"}`, installedText([m])]
       .filter(Boolean)
       .join(" · ");
 
@@ -431,7 +439,7 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
               {g.mods.some((m) => clashes.get(m.id)?.loses.size && m.enabled) && <Badge tone="danger">Overridden</Badge>}
             </div>
             <div className="truncate pl-5 text-xs text-muted">
-              {[first.author && `by ${first.author}`, `${g.mods.length} parts, ${on} on`, formatBytes(g.mods.reduce((a, m) => a + m.size, 0))].filter(Boolean).join(" · ")}
+              {[first.author && `by ${first.author}`, `${g.mods.length} parts, ${on} on`, formatBytes(g.mods.reduce((a, m) => a + m.size, 0)), installedText(g.mods)].filter(Boolean).join(" · ")}
             </div>
           </button>
           {hasUpdate && (
@@ -645,12 +653,25 @@ export function LibraryPage({ view, settings }: { view?: LibraryView; settings?:
               <Undo2 size={14} /> Undo Disable all ({undoCount})
             </Button>
           )}
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter installed mods…"
-            className="ml-auto w-64 rounded-md border border-line bg-panel px-3 py-1.5 text-sm outline-none focus:border-accent"
-          />
+          <div className="ml-auto flex items-center gap-2">
+            {mode === "bundles" && (
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as LibrarySort)}
+                aria-label="Sort mods"
+                className="rounded-md border border-line bg-panel px-2 py-1.5 text-sm outline-none focus:border-accent"
+              >
+                <option value="name">Name (A to Z)</option>
+                <option value="recent">Recently installed</option>
+              </select>
+            )}
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter installed mods…"
+              className="w-56 rounded-md border border-line bg-panel px-3 py-1.5 text-sm outline-none focus:border-accent"
+            />
+          </div>
         </div>
       )}
 

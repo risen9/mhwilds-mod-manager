@@ -32,6 +32,9 @@ function save(key: string, value: unknown) {
 
 export const favKey = (m: { source: string; id: number }) => `${m.source}:${m.id}`;
 
+/** How My Mods sorts its bundles. */
+export type LibrarySort = "name" | "recent";
+
 interface Prefs {
   favorites: Record<string, ModSummary>;
   toggleFavorite: (m: ModSummary) => void;
@@ -39,6 +42,8 @@ interface Prefs {
   setAccent: (a: AccentId) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (v: boolean) => void;
+  librarySort: LibrarySort;
+  setLibrarySort: (s: LibrarySort) => void;
 }
 
 export const usePrefs = create<Prefs>((set, get) => ({
@@ -65,6 +70,11 @@ export const usePrefs = create<Prefs>((set, get) => ({
   setSidebarCollapsed: (sidebarCollapsed) => {
     save("sidebarCollapsed", sidebarCollapsed);
     set({ sidebarCollapsed });
+  },
+  librarySort: load("librarySort", "name"),
+  setLibrarySort: (librarySort) => {
+    save("librarySort", librarySort);
+    set({ librarySort });
   },
 }));
 
